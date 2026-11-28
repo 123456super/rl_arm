@@ -136,7 +136,7 @@ def main() -> None:
         p.performCollisionDetection(physicsClientId=env.client_id)
 
         tcp_position, tcp_quaternion = env.robot.end_effector_pose()
-        plane_clearances = env._plane_link_clearances()[1:]
+        plane_clearances = env._plane_link_clearances()
         self_clearance = env._self_geometry().distance_min
         collisions = env._collision_events()
         print(f"initial_joint_degrees={np.asarray(args.joint_degrees).tolist()}")

@@ -1,0 +1,545 @@
+10958                                                                              IEEE ROBOTICS AND AUTOMATION LETTERS, VOL. 10, NO. 10, OCTOBER 2025
+
+
+
+
+          MoRe-ERL: Learning Motion Residuals Using
+              Episodic Reinforcement Learning
+                             Xi Huang , Graduate Student Member, IEEE, Hongyi Zhou, Ge Li ,
+                          Yucheng Tang, Graduate Student Member, IEEE, Weiran Liao , Björn Hein ,
+                                Tamim Asfour , Senior Member, IEEE, and Rudolf Lioutikov
+
+
+   Abstract—We propose MoRe-ERL, a framework that combines                         further allow trajectory updates as the episode progresses. This
+Episodic Reinforcement Learning (ERL) and residual learning,                       letter proposes MoRe-ERL (Motion Residuals using ERL), a
+which refines preplanned reference trajectories into safe, feasible,               general framework that generates motion residuals to refine
+and efficient task-specific trajectories. This framework is general
+enough to incorporate into arbitrary ERL methods and motion                        previously planned task-related reference trajectories. Given a
+generators seamlessly. MoRe-ERL identifies trajectory segments                     reference trajectory, MoRe-ERL identifies the trajectory seg-
+requiring modification while preserving critical task-related ma-                  ments that require modification while preserving critical task-
+neuvers. Then it generates smooth residual adjustments using                       related behaviors. Trajectory refinements for these segments are
+B-Spline-based movement primitives to ensure adaptability to dy-                   generated using B-Spline-based movement primitives to ensure
+namic task contexts and smoothness in trajectory refinement. Ex-
+perimental results demonstrate that residual learning significantly                smooth transitions. Three refinement strategies are investigated,
+outperforms training from scratch using ERL methods, achiev-                       and their performance is evaluated in multiple simulation tasks.
+ing superior sample efficiency and task performance. Hardware                      The segment identification and the trajectory refinements are
+evaluations further validate the framework, showing that policies                  jointly learned as a correlated policy. Having the reference trajec-
+trained in simulation can be directly deployed in real-world sys-
+                                                                                   tory as prior knowledge, MoRe-ERL significantly outperforms
+tems, exhibiting a minimal sim-to-real gap.
+                                                                                   training from scratch using ERL methods, achieving superior
+   Index Terms—Motion and path planning, reinforcement                             sample efficiency and task performance. Our main contributions
+learning, integrated planning and learning..                                       are
+                            I. INTRODUCTION                                            r To the best of our knowledge, the first RL algorithm that
+       OBOTIC applications, such as multi-arm cooperation,                               combines ERL and residual learning, achieving superior
+R      often require frequent motion adaptation to ensure safety
+and task efficiency. The adaptation must be reactive, smooth,
+                                                                                         sample efficiency and task performance.
+                                                                                       r An end-to-end policy that identifies the segments of refer-
+and feasible, with algorithms responding rapidly. Moreover, it                           ence trajectories needing modification and parameterizes
+is desirable that the new trajectories consider system dynamics,                         movement primitives as residuals.
+                                                                                       r Three novel trajectory refinement strategies using
+such as potential environmental changes. Taking these changes
+into account reduces the need for repeated online adaptations.                           B-spline-based movement primitives, which enforce
+Episode-based Reinforcement Learning (ERL) methods [1],                                  smooth transition between the reference and the fixed
+[2], [3], [4] have shown success in addressing complex tasks.                            trajectories.
+Based on the initial observations, the ERL methods generate full
+trajectories in deterministic computation time by parameterizing                                             II. RELATED WORKS
+the movement primitives (MPs), accounting for the possible
+                                                                                   A. Episodic Reinforcement Learning
+changes and interactions in the environment, ensuring smooth
+execution across an episode. Recent developments in MPs [5],                          ERL is a distinct family of RL that emphasizes the maxi-
+[6] support various boundary conditions, enabling smooth tran-                     mization of returns over entire episodes, typically lasting sev-
+sitions during trajectory switches. Replanning techniques [3]                      eral seconds, rather than optimizing each step in the episodes
+                                                                                   while interacting with the environment [7]. Unlike Step-
+   Received 4 May 2025; accepted 18 August 2025. Date of publication 8             based RL, such as PPO [8] and SAC [9], ERL shifts the
+September 2025; date of current version 15 September 2025. This article was        solution search from per-step actions to a parameterized tra-
+recommended for publication by Associate Editor R. Camoriano and Editor J.
+Kober upon evaluation of the reviewers’ comments. (Corresponding author: Xi        jectory space, leveraging techniques like MPs [10], [11] for
+Huang.)                                                                            generating action sequences. This approach enables a broader
+   The authors are with the Institute for Anthropomatics and Robotics, Karl-       exploration horizon [2]. Recent advances in Deep Black-Box
+sruhe Institute of Technology, 76131 Karlsruhe, Germany (e-mail: x.huang@
+kit.edu; hongyi.zhou@kit.edu; ge.li@kit.edu; yucheng.tang@partner.kit.edu;         Reinforcement Learning (BBRL) [4] have integrated ERL
+weiran.liao@kit.edu; bjoern.hein@kit.edu; asfour@kit.edu; lioutikov@kit.           with deep neural networks. MoRe-ERL employs ERL to
+edu).                                                                              learn motion refinements and improve the sample efficiency
+   This article has supplementary downloadable material available at
+https://doi.org/10.1109/LRA.2025.3607229, provided by the authors.                 by leveraging prior knowledge from pre-planned reference
+   Digital Object Identifier 10.1109/LRA.2025.3607229                              trajectories.
+      2377-3766 © 2025 IEEE. All rights reserved, including rights for text and data mining, and training of artificial intelligence and similar technologies.
+Personal use is permitted, but republication/redistribution requires IEEE permission. See https://www.ieee.org/publications/rights/index.html for more information.
+
+
+     Authorized licensed use limited to: SHANGHAI UNIVERSITY. Downloaded on November 22,2026 at 13:00:45 UTC from IEEE Xplore. Restrictions apply.
+HUANG et al.: MORE-ERL: LEARNING MOTION RESIDUALS USING EPISODIC REINFORCEMENT LEARNING                                                              10959
+
+
+
+B. Learning Motion Residual With RL                                         explicitly modeling detailed state transitions within an episode.
+                                                                            ERL methods usually predict a weight vector w given the task
+   The idea of using RL to learn motion residual [12], [13]
+leverages the generalization capability of RL to handle complex             context. This vector is then used to parameterize a complete
+                                                                            trajectory y(t) = f (w) for y(t) ∈ RD and t ∈ [0, T ], where D
+dynamics like contacts and friction. At the same time, learning
+                                                                            corresponds to the dimensionality of the trajectory space, such
+motion residuals simplifies the RL problem, thereby reducing
+the demand for samples and making real-world applications                   as the DoFs in a robotic system, T represents the trajectory
+                                                                            duration, and f [·] indicates a generic function for trajectory
+more feasible [13], [14]. Recent works have also explored incor-
+                                                                            parameterization using a motion generator. The predicted tra-
+porating MPs into residual RL [15], [16], where MPs serve as a
+base motion generator, and step-based RLs are used to learn the             jectory can either be directly utilized as per-step actions or
+                                                                            serve as input to a trajectory tracking controller for computing
+motion residual for every control step. For example, modelfree
+RL generates stepbased residuals for a DMPbased policy using                lower-level motor commands. Given the initial state s0 ∼ p(s0 )
+only task observations [16]. Similarly, ProMPbased policies                 specifying the starting configuration and task context, the goal
+                                                                            of ERL is to find a weight vector w that maximizes the return
+serve as fixed nominal policies, with stepbased agents computing
+residuals in a lowfrequency control loop [16]. However, step-               R(s0 , f (w)) after executing the trajectory y(t) = f (w). The
+based residual RL suffers from similar limitations to step-based            ERL learning objective is generally expressed as:
+RL, including a lack of smoothness in generated motions and a                         J = Ep(s0 ),πθ (w|s0 ) [R(s0 , f (w)) − Vφ (s0 )] ,             (1)
+heavy reliance on dense Markovian reward. In contrast, MoRe-
+                                                                            where πθ denotes the policy parameterized by θ, often im-
+ERL takes reference trajectories from arbitrary base policies as
+                                                                            plemented using a neural network. The return R(s0 , f (w)) =
+input and uses BMPs to parameterize residual sequences. It fully            T       t
+leverages BMPs by allowing partial refinement of the reference                 t=0 γ rt is the cumulative reward obtained by following the
+
+trajectory rather than modifying it entirely, thereby preserving            trajectory, where γ is the discount factor, and rt is the reward at
+critical task behaviors. Consequently, the length of the residual           time step t. The term Vφ (s0 ) represents a value estimator of the
+sequence is flexible and determined by the policy. Compared to              state s0 , parameterized by φ, and acts as a baseline to stabilize
+DMPs [10] and ProMPs [11], BMPs mathematically guarantee                    training [24].
+enforcement of initial and terminal conditions, making them                    When compared to traditional step-based RL (SRL) methods
+well-suited for generating motion residuals. To our knowledge,              like PPO [8], ERL shifts the solution search from the per-step
+MoReERL is the first framework to combine BMPs with ERL                     action space A to a parameterized trajectory space W, pre-
+for parameterizing residual sequences.                                      dicting trajectory parameters as π(w|s). This often facilitates
+                                                                            broader exploration and results in smooth, correlated motion
+                                                                            trajectories. Additionally, the learning objective in (1) relaxes
+C. Motion Planning in Robotics
+                                                                            the requirement for Markovian rewards [24], which enforces
+   Two important categories in motion planning methods are                  that the reward rt at a given time step t depends only on the
+sampling-based and optimization-based motion planning. In a                 current state s and action a. Step-based RL methods such as
+dynamic environment, sampling-based methods usually address                 SAC [9] rely on temporal difference (TD) learning. This requires
+problems using reactive methods or fully taking into account the            Markovian rewards in order to assign value credits to per-step
+states of the environment in the future. Reactive methods [17],             actions and states properly. In contrast, ERL assigns task credit to
+[18], [19] enable fast replanning but neglect temporal aspects,             the entire trajectory episode parameterized by w by aggregating
+often producing solutions that soon become invalid. On the other            per-step rewards. This removes the requirement for rewards to be
+hand, methods such as ST-RRT* [20] extend the spatial space                 Markovian, allowing for the use of delayed or history-dependent
+and take into account the temporal aspect. They assume full                 rewards, referred to as non-Markovian rewards [24]. Intuitively,
+knowledge of all paths of participants in the environment. In               non-Markovian rewards offer greater flexibility and simplicity
+real-world scenarios, however, full knowledge of the environ-               in task design [4], as they rely on fewer assumptions compared
+ment in the future is usually not accessible. Optimization-based            to their Markovian counterparts.
+methods [21], [22] directly output a trajectory with parame-                   Usually, ERL methods use MPs as the motion generator. MPs
+terized velocity and acceleration profile regarding user-defined            can encapsulate trajectories from a lower-dimensional parameter
+constraints. Methods of this category can naturally support the             space, thereby reducing the problem complexity.
+temporal aspect when providing full knowledge of how the
+environment evolves. In MoRe-ERL, motion generators serve                   B. Using Movement Primitives in ERL
+the role of base planner and provide reference trajectories in an
+                                                                               Parameterizing trajectories using MPs [5], [10], [11] is central
+offline manner. MoRe-ERL is base-planner-agnostic and refines
+                                                                            to ERL methods. We first describe Probabilistic Movement
+trajectories during execution.
+                                                                            Primitives (ProMPs) and then introduce BMPs using the same
+                                                                            formalism as ProMPs.
+                        III. PRELIMINARIES                                     Probabilistic Movement Primitives (ProMPs) [11] represent
+A. Episodic Reinforcement Learning (ERL)                                    a trajectory y(t) using a linear basis function:
+                                                                                                            
+  ERL [2], [23] predicts an entire sequence of actions to                                                     t
+                                                                                       y(t) = f (w) = Φ             ω = Φ(u) ω,            (2)
+accomplish a task by optimizing cumulative rewards without                                                    T
+
+     Authorized licensed use limited to: SHANGHAI UNIVERSITY. Downloaded on November 22,2026 at 13:00:45 UTC from IEEE Xplore. Restrictions apply.
+10960                                                                           IEEE ROBOTICS AND AUTOMATION LETTERS, VOL. 10, NO. 10, OCTOBER 2025
+
+
+
+                                                                                                                TABLE I
+                                                                                 MAPPING BETWEEN BOUNDARY CONDITIONS AND CONTROL POINTS AT t0 .
+                                                                                                                   (i)
+                                                                                WE PRESENT THE CONTROL POINT w1 , i = 0, 1, 2 GIVEN INITIAL POSITION
+                                                                                     y(t0 ), VELOCITY ẏ(t0 ) AND ACCELERATION ÿ(t0 ) CONDITIONS,
+                                                                                RESPECTIVELY. BY RECURSIVELY APPLYING (6) AND (7), THE HIGHER-ORDER
+                                                                                                 (i)
+                                                                                CONTROL POINT w1 CAN BE EVENTUALLY REPRESENTED USING THE 0-TH
+                                                                                                        ORDER CONTROL POINTS
+
+
+
+
+                                                                                where n ∈ [1, N ], is defined recursively from order 0 to order P
+Fig. 1. MoRe-ERL applies residuals to adjust the trajectory       of a KUKA     [26]. To illustrate this recursive process, we denote intermediate
+iiwa robot into a safe and feasible motion , effectively avoiding the moving    orders with the index p, where p ∈ [0, P ]. For p = 0, the basis
+UR5 robot. Snapshots of the KUKA iiwa executing the adjusted motion are         functions are piecewise constant:
+outlined in green, while the red marker highlights the frame on the reference
+trajectory where the robots would have collided.                                                            
+                                                                                                 p=0          1 if un ≤ u < un+1 ,
+                                                                                               Φn (u) =                                        (3)
+                                                                                                              0 otherwise.
+
+where u = t/T ∈ [0, 1] denotes the normalized time,                             For p > 0, each basis function Φpn (u) is computed by interpo-
+also called the phase variable. The term Φ(u) =                                 lating between two corresponding lower-order basis functions,
+[Φ1 (u), Φ2 (u), . . ., ΦN (u)] represents N basis func-                       Φp−1           p−1
+                                                                                  n (u) and Φn+1 (u), using coefficients jn and jn+1 :
+tions for each DoF, evaluated at u. The weight vector
+                                                                                                                       p−1
+w = [w1 , w2 , . . ., wN ] controls the trajectory shape by scaling                       Φpn (u) = jn Φp−1
+                                                                                                         n (u) + jn+1 Φn+1 (u).                      (4)
+the basis functions. Typically, a neural network is used to predict
+                                                                                                        u − un          un+p+1 − u
+the mean μw and covariance matrix Σw and the weight vector                                      jn =           , jn+1 =                              (5)
+is sampled from the distribution w ∼ N (w|μw , Σw ). For                                                  pδ                pδ
+non-periodic trajectories, ProMPs often utilize radial basis                    By recursively applying (4) until order P , the P th order basis
+functions (RBF) as the basis functions, with their centers                      function is obtained, see Fig. 3(b). By substituting the result-
+uniformly distributed in the phase space [0, 1].                                ing BMP basis functions into (2), the trajectory of BMP can
+   ProMPs are advantageous due to their simple linear repre-                    be computed using the linear basis function representation of
+sentation, enabling fast computation and probabilistic model-                   ProMPs.
+ing[11]. However, ProMPs lack mathematical support for en-                        Derivative of B-Splines: It is worth noting that the ith order
+forcing specific boundary conditions at the trajectory’s start                  derivative of a P th order B-spline remains a (P − i)th order
+and end points. This limitation restricts their ability to generate             B-spline:
+new trajectories that seamlessly transition from an existing one.
+However, this is a critical requirement for real-world scenar-                                      y (i) (t) = ΦP −i (u) ω (i) ,                   (6)
+ios, where frequent trajectory switching is necessary. Recent
+                                                                                                  (i)        (i)
+works [6], [25] address these inherent limitations by replacing                 where ω (i) = [w1 , . . ., wN −i ] represents the control points
+the RBF functions in ProMPs with B-splines. The resulting                       of the B-spline’s derivatives. These control points are computed
+model B-spline-based Movement Primitives (BMP) retains the                      recursively:
+                                                                                                       P − i  (i−1)             
+linear basis function representation of ProMPs while supporting
+an arbitrary number and order of trajectory transition condi-                                  wn(i) =          wn+1 − wn(i−1) .              (7)
+tions. Mathematically, these conditions are known as boundary                                              δ
+conditions.                                                                     Enforcing boundary conditions of arbitrary orders: To en-
+   Definition of BMP: The basis functions of BMP, ΦP (u) =                      sure the trajectory passes through given starting and ending
+[Φ1 (u), ΦP
+   P                       P     
+            2 (u), . . ., ΦN (u)] , are defined as P th order poly-             positions, BMP employs clamped B-splines [26] where the
+nomial functions, where 0 ≤ P < N . These basis functions                       trajectory goes through the first and the last control points. Thus,
+are constructed over M definition intervals, equally divided by                 we directly align these two control points with the given position
+M + 1 knots u0 , . . ., uM , with u0 = 0 and uM = 1. Typically,                 values. Similarly, control points derived from (6) and (7) enforce
+M = N + P [26] and the intervals between two adjacent knots                     higher-order conditions, such as velocity and acceleration. In Ta-
+have the same length δ. In the context of B-splines, the weights w              ble I, we summarize the mapping between boundary conditions
+are also interpreted as control points, which define a convex hull              at t0 and the corresponding control points. Ending conditions
+that bounds the trajectory, see Fig. 3(a). Each basis function ΦP n,            follow similar mappings.
+
+     Authorized licensed use limited to: SHANGHAI UNIVERSITY. Downloaded on November 22,2026 at 13:00:45 UTC from IEEE Xplore. Restrictions apply.
+HUANG et al.: MORE-ERL: LEARNING MOTION RESIDUALS USING EPISODIC REINFORCEMENT LEARNING                                                               10961
+
+
+
+
+Fig. 2. Illustration of the MoRe-ERL pipeline. The robot follows the reference trajectory provided by a motion generator, with the executed segment shown
+in and the remainder in , based on the task context. When the task context changes, such as the appearance of new obstacles, MoRe-ERL identifies critical
+segments on the remaining reference trajectory ( ) using learned parameters α = [αs , αe ] and parameterize residuals f (w) for the selected segments using
+B-spline-based movement primitives. The adjusted trajectory, after applying these residuals, is shown by the solid blue-green curve ( ).
+
+
+
+                                                                                     B. Learning Residuals for Reference Trajectories
+                                                                                        Reference trajectories contain information for completing the
+                                                                                     given tasks and can be accessed from various sources, such as
+                                                                                     sampling-based motion planning or other learned policies. This
+                                                                                     information serves as a valuable prior in two key aspects: (a) it
+                                                                                     reduces the complexity of learning, thereby improving sample
+                                                                                     efficiency, and (b) it preserves dexterous robot behaviors that are
+                                                                                     challenging to learn from scratch.
+                                                                                        When the task context changes to cτ at time τ unexpectedly,
+                                                                                     e.g., the environment didn’t evolve as anticipated, the policy gen-
+Fig. 3. Illustration of BMPs: (a) A clamped B-spline curve in 2D parameter-          erates trajectory-level refinements Δy τ :T based on the context
+ized with 6 control points. (b) Basis function of different orders using recursive
+formulation, where Φp0 denotes the basis function of pth order for the 0th control   cτ and the reference trajectory y r,τ :T , see Fig. 2. The reference
+point. The knots u represent the change of time.                                     trajectory y r,τ :T is a partially executed trajectory grounded
+                                                                                     on the previous context ct at time t < τ . The refinements are
+                                                                                     applied on top of the reference trajectory,
+                                IV. METHOD                                                               y τ :T = y r,τ :T + Δy τ :T .                  (9)
+A. Problem Definition                                                                To allow for greater flexibility in modifying the reference tra-
+   For an task context c0 , a robot trajectory y r,0:T =                             jectory, we introduce two additional timing variables, αs , αe ∈
+{y r,0 , . . . , y r,T } is generated solve this task. As the task context           [τ, T ] with αs ≤ αe , marking the refinement’s start and end on
+changed to cτ at time τ ∈ (0, T ], this work aims to find a policy                   the reference trajectory. Using these variables, the refinements
+that generates trajectory-level refinements, Δy τ :T , based on the                  at time k ∈ [τ, T ] are defined as:
+current context cτ and original robot trajectory y r,τ :T . A state                                            
+encoder s(·) is used to encode cτ and y r,τ :T into a state vector                                                Δy k for k ∈ [αs , αe ]
+                                                                                                    Δy τ :T =                                     (10)
+sτ = s(cτ , y r,τ :T ). Following the previous section III-A, an                                                  0      otherwise.
+ERL problem is formulated to optimize the policy distribution
+                                                                                     Fig. 4 (right) visualizes the refinements described in (10), termed
+π(w|sτ ) by maximizing the expected roll-out return R(sτ , w)
+                                                                                     as MoRe-ERL residuals. The reference trajectory is partially
+of an episode using the following objective function
+                                                                                     modified by the learned residuals Δy k between αs and αe . These
+            J = Ep(sτ ),πθ (w|sτ ) [R(sτ , w) − Vφ (sτ )] ,                   (8)    two timing variables are represented by bold solid points. To
+                                                                                     ensure continuity and smoothness at αs and αe during trajectory
+where the vector w determines the start and the end of the                           switching, we use BMPs to parameterize the residual. BMPs
+residual action as well as the parameterization of the action                        enforce boundary conditions up to arbitrary orders. In this case,
+sequence using BMPs. While MoRe-ERL adopts BBRL [4] for                              the boundary conditions are set to be 0. This ensures that the
+the optimization, the framework is modular enough to plug in                         position and velocity of the refined trajectory align with the
+any other ERL algorithms.                                                            reference trajectory αs and αe , guaranteeing the continuity
+
+      Authorized licensed use limited to: SHANGHAI UNIVERSITY. Downloaded on November 22,2026 at 13:00:45 UTC from IEEE Xplore. Restrictions apply.
+10962                                                                             IEEE ROBOTICS AND AUTOMATION LETTERS, VOL. 10, NO. 10, OCTOBER 2025
+
+
+
+                                                                                  modifies the reference trajectory as:
+                                                                                                          
+                                                                                                            Δy k for k ∈ [αs , αe ]
+                                                                                                 y τ :T =                                            (12)
+                                                                                                            y r,k otherwise.
+                                                                                  When parameterizing trajectories with BMPs in partial replace-
+                                                                                  ment, boundary conditions are set to match the position and
+                                                                                  velocity of the reference trajectory at αs and αe . We exclude
+                                                                                  full replacement from consideration as it equates to learning the
+                                                                                  trajectory from scratch.
+                                                                                     Among MoRe-ERL residuals and these two variants, MoRe-
+                                                                                  ERL residuals demonstrate the best overall performance across
+                                                                                  various scenarios. Learning residuals leverages prior knowledge
+Fig. 4. MoRe-ERL residuals and two ablation variants. The reference trajec-       embedded in reference trajectories, preserving critical maneu-
+tory is shown in green, with bold solid points indicating the timing variables    vers and enhancing task completion. The identification of αs and
+αs and αe . Cyan sections show learned residuals or replacements, and the solid
+blue-green curve denotes the adjusted trajectory.
+                                                                                  αe contributes to retaining essential behaviors. Further details
+                                                                                  are provided in Section V.
+
+                                                                                                            V. EXPERIMENTS
+                                                                                     More-ERL is evaluated in two simulation experiments in Mu-
+                                                                                  JoCo [27] and an experiment with real-world hardware. In both
+                                                                                  simulation scenarios, baseline methods include sampling-based
+                                                                                  motion planning methods, episode-based RL methods, and step-
+                                                                                  based RL methods. While the episode-based methods work
+                                                                                  perfectly with non-Markovian rewards, the step-based methods
+                                                                                  perform poorly in such settings [4]. For an unfavourable compar-
+                                                                                  ison against our method, we shape a Markovian reward grounded
+                                                                                  on the performance of step-based methods and evaluate MoRe-
+Fig. 5. Random roll-out using MoRe-ERL and step-based residual method.
+In the demonstrated case, the trajectory with MoRe-ERL residuals ( ) deviates     ERL on both Markovian and non-Markovian rewards. Despite
+from the reference trajectory at αs = 20 and converges back at αe = 70.           this unfavourable setting, MoRe-ERL shows comparable per-
+                                                                                  formance with Markovian rewards in both tasks and achieves
+                                                                                  superior performance with non-Markovian rewards.
+and smoothness on trajectory switches. To be more specific,                          The Markovian returns of an episode with ne steps summarize
+to parameterize a residual trajectory Δy αs :αe using N control                   rewards from each step with a discount factor γ
+points w1:N = [w1 , . . ., wN ]T , BMPs use w1 and w2 to enforce                                      ne
+                                                                                                      
+the boundary conditions at the start of the refinement, and                                   RM =          γ t (βc rc,t + βg rg,t + βl rl,t ),      (13)
+use wN −1 and wN at the end. The remaining control points                                             t=τ
+w3:N −2 = [w3 , . . ., wN −2 ]T parametrize the transition behavior               where rc,t , rg,t , and rl,t indicate the reward terms at t regarding
+Δy αs :αe . The control points w3:N −2 are jointly learned with αs                collision, goal reaching, and joint limit violation, respectively.
+and αe . Given the encoded state sτ , the policy π(w, α|sτ ) re-                  The collision reward is assigned rc,t = −1 when a collision
+turns the mean μw,α and the covariance matrix Σw,α of a single                    occurs. The other two terms are both computed using L2-Norm.
+Gaussian distribution. Sampling from this Gaussian distribution                   These reward terms are weighted by corresponding coefficients
+[w                  
+   3:N −2 , αs , αe ] ∼ N (μw,α , Σw,α ), the residual sequence                   β[·] . The non-Markovian return RN M does not collect rewards
+can be expressed as                                                               regarding collision and goal reaching at every step, but at the
+                     Δy αs :αe = Φ
+                                  αs :αe w 3:N −2 .                      (11)     end of the episode
+                                                                                                                                 ne
+                                                                                                                                 
+Fig. 5 illustrates how the MoRe-ERL residual is applied to the
+                                                                                               RN M = βc rc + βg rg +βl                γ i rl,t .    (14)
+reference trajectory. Different from the jerky motions produced
+                                                                                                                                   i
+by step-based methods, BMPs ensure smooth transitions be-                                                Non−Markovian
+
+tween the reference trajectory and the refinements.                               This setting links the reward closer to the definition of success
+   Refinement Variants: In addition to partially applying resid-                  and avoids potential reward hacking. The results of both sim-
+uals, we consider two alternative approaches, termed full resid-                  ulation scenarios show that MoRe-ERL with non-Markovian
+ual and partial replacement. The full residual variant is a special               rewards achieved a significantly higher performance than base-
+case of (10) with αs = τ and αe = T , applying residuals to the                   lines, see Fig. 7 and TABLE II. A video for simulation and
+entire trajectory (Fig. 4, left). The partial replacement variant                 real-world experiments is attached to the multimedia materials.
+partially replaces segments between αs and αe with the refine-                    Parameters for RL and BMPs are selected based on a grid search
+ment sequences (see Fig. 4, middle). The partial replacement                      over the parameter space.
+
+     Authorized licensed use limited to: SHANGHAI UNIVERSITY. Downloaded on November 22,2026 at 13:00:45 UTC from IEEE Xplore. Restrictions apply.
+HUANG et al.: MORE-ERL: LEARNING MOTION RESIDUALS USING EPISODIC REINFORCEMENT LEARNING                                                                     10963
+
+
+
+
+Fig. 6. Simulation experiments in Mujoco and real-world experiment setup. The robot with reduced opacity in simulation indicates the desired goal. In (a), green
+boxes follow parabolic trajectories, while the red box moves at a constant velocity. Each box is released at a different timestamp. In (b), the UR5 robot moves in
+the directions shown by the green arrows.
+
+
+
+
+Fig. 7. From left to right: (1) Success rate with non-Markovian reward; (2) Success rate with Markovian reward; (3) Collision counts; (4) Distance to target.
+Better results from the two reward settings are shown in (3) and (4). MoRe-ERL and its variant full residual show an advantage with respect to sample efficiency
+and task performance compared to baseline methods in both tasks, even with Markovian rewards. In the multi-box experiment, the full residual variant achieves
+better sample efficiency due to its smaller search space. In the scenarios requiring more dexterous behaviors, such as the dual-arm task, MoRe-ERL’s ability to
+identify the residual interval shows clear advantages compared to applying residual to the entire trajectory.
+
+                                                                                  which the agent can infer the trajectories of the dynamic obsta-
+A. Multi-Box                                                                      cles, such as their position, velocity, and end position. The end
+   The multi-box scenario has an UR10e robot mounted on a                         positions of the obstacles serve the purpose of distinguishing the
+table, which travels among three regions separated by two bars                    parabolic trajectories from the ones with constant velocity. On
+to complete arbitrary tasks, see Fig. 6(a). While the robot is                    the other hand, the step-based methods receive a new observation
+operating, dynamic obstacles enter the robot’s working space,                     at every simulation step and return the next joint position as
+either moving with constant velocity or following parabolic                       an action. The observation for step-based methods additionally
+paths. In every episode, the initial joint configurations and goal                includes the current timestamp.
+are randomly selected. The obstacles are released to move at dif-                    The residual version of both episode-based and step-based
+ferent time stamps. The trajectories of the obstacles are designed                methods must be aware of the reference, on which the residual
+to be adversarial to our method that at least one of the obstacles                acts. Reference trajectories is generated by RRT-Connect [28].
+will hit the robot if the robot follows the reference trajectory. The             A representation of the reference is included in the observa-
+episode terminates when the goal or the pre-defined maximum                       tion of the residual methods. The ERL residual methods use
+duration of 3 seconds is reached. For episode-based methods,                      five intermediate waypoints of the reference trajectory as the
+the observation includes (a) the current robot configurations and                 representation, while the step-based methods use the next ref-
+velocity, (b) the goal of the robot, and (c) the parameters from                  erence action. The reference trajectories are generated using
+
+      Authorized licensed use limited to: SHANGHAI UNIVERSITY. Downloaded on November 22,2026 at 13:00:45 UTC from IEEE Xplore. Restrictions apply.
+10964                                                                        IEEE ROBOTICS AND AUTOMATION LETTERS, VOL. 10, NO. 10, OCTOBER 2025
+
+
+
+                              TABLE II                                          Similar to the multi-box environment, episodes are randomly
+RESULTS OF MORE-ERL AND BASELINE METHODS IN BOTH ENVIRONMENTS,
+  EVALUATED BY PLANNING TIME (PT) AND SUCCESS RATE. THE ARROW ↓
+                                                                             initialized and terminate when either the goal is reached or the
+   INDICATES LOWER IS BETTER, AND ↑ INDICATES HIGHER IS BETTER. AN           pre-defined maximum duration of 5 seconds elapses. For step-
+EPISODE IS SUCCESSFUL IF THE ROBOT REACHES THE GOAL REGION (RADIUS           based methods, the observation includes (a) the position and
+0.1) WITHOUT COLLISIONS. SAMPLING-BASED RESULTS ARE AVERAGED OVER
+                 10 SEEDS, RL RESULTS OVER 8 SEEDS
+                                                                             velocity of both robots, (b) the goal of the iiwa robot and (c) the
+                                                                             current timestamp. As in section V-A, the step-based residual
+                                                                             method includes the next reference action in the observation,
+                                                                             while MoRe-ERL incorporates 5 intermediate waypoints from
+                                                                             the reference trajectories. Sampling-based baselines reported in
+                                                                             TABLE II are given 5 seconds planning time budgets for each
+                                                                             problem in a space-time state space R7+1 . The maximum arrival
+                                                                             time of ST-RRT* is set to 5 seconds, and RRT-Connect has a
+                                                                             fixed arrival time. The Markovian reward is weighted by βc = 5,
+                                                                             βg = 20 and βl = 0 and the non-Markovian setting is same as
+                                                                             section V-A.
+                                                                                MoRe-ERL achieves a 76.7% success rate under the non-
+                                                                             Markovian reward, outperforming ST-RRT*, which succeeds
+                                                                             in only 39.2% of cases after 5 seconds of planning. It is worth
+                                                                             mentioning that the test cases are randomly generated, and some
+                                                                             of them may not be solvable. To approximate the upper bound of
+a sampling-based motion planner. Note that this approach is                  success rate, we increased the planning budget to 120 seconds,
+agnostic to the choice of planner, allowing an alternative motion            where ST-RRT* achieved success in 86% of the test cases. No
+generator to be seamlessly integrated.                                       significant performance gain is shown if the planning budget in-
+   The results of baseline methods and ablations are summa-                  creases further. Fig. 7(b) shows that step-based methods failed to
+rized in TABLE II, collected with a single core on an Intel                  learn a reasonable policy in both Markovian and non-Markovian
+i9-9900 K CPU. Sampling-based methods were allocated 1 s                     reward settings. MoRe-ERL’s superior performance stems from
+of planning time for each problem in a space-time state space                its ability to identify the residual intervals while retaining critical
+(R6+1 ), with 6 DoFs for robot joints and 1 DoF for time. For                behaviors, e.g., retracting from a shelf. These behaviors are
+ST-RRT*, the maximum arrival time was set to 3 seconds, while                usually difficult to learn from scratch.
+RRT-Connect [28] used a fixed arrival time of 3 seconds due to
+its inability to handle unknown arrival times. For RL methods,
+the Markovian reward uses βc = 5, βg = 20 and βl = 0, and the                C. Ablation Studies
+non-Markovian reward uses βc = 10, βg = 40 and βl = 1.                          Refinement Variants: We conducted ablation studies on
+   The learning curves in Fig. 7(a) demonstrate that MoRe-ERL                different trajectory refinement strategies illustrated in Fig. 4.
+achieves higher sample efficiency and yields better performance              The results in Fig. 7(a) demonstrate that full residual achieves
+compared to ERL trained from scratch and step-based RL ap-                   slightly better sample efficiency compared to MoRe-ERL in the
+proaches, under both Markovian and non-Markovian reward set-                 multi-box task. This behavior can be attributed to the fact that
+tings. However, with a sufficient planning time budget, ST-RRT*              full residual is a special case of MoRe-ERL with αs = τ and
+achieves a success rate of 92.8% in this task. When the budget               αe = T , leading to a reduced dimension of the searching space.
+is reduced to 100 ms, the success rate of ST-RRT* drops to                   However, in scenarios that require dexterous robot behaviors,
+below 70%. In contrast, MoRe-ERL maintains a significantly                   such as the dual-arm task, identifying the residual interval using
+faster inference time of 10.1 ms while achieving a competitive               αs and αe shows clear advantages in both convergence speed
+success rate of 88.9%. Note that the scenarios are initialized to            and final performance. Meanwhile, partial replacement under-
+be adversarial to residual methods. ST-RRT* does not suffer                  performs in both tasks, highlighting the effectiveness of learning
+from such a disadvantage, which reduces the task complexity                  motion residuals.
+for ST-RRT*. A common solution is to wait for the boxes to                      Movement Primitives: Prior work [29], [30] has modeled
+settle and approach the goal. For a more complicated task where              obstacles in the task space using potential fields, which are
+the environment is constantly moving, such as the dual-arm task,             explicitly incorporated into the DMP formulation as coupling
+MoRe-ERL significantly outperforms ST-RRT*.                                  terms. However, these methods are limited to simple obstacle
+                                                                             geometries, such as a single moving sphere, and therefore do
+                                                                             not scale to our experimental setup, which involves complex
+B. Dual-Arm                                                                  static and dynamic structures like bookshelves and moving robot
+  The dual-arm scenario involves a UR5 and a KUKA iiwa 14                    arms. To demonstrate the benefits of BMPs, we replace them
+robot, mounted on a shared workspace, as shown in Fig. 6(b).                 with DMPs in both the learning-from-scratch (ERL + DMPs)
+The UR5 follows pre-defined trajectories, acting as a dynamic                and residual settings. Table II shows that BMPs consistently
+part of the environment, while the KUKA iiwa 14 actively avoids              outperform DMPs, as DMPs achieve high collision-free rates
+collisions and moves toward the goal pose.                                   but often fail to reach the goal.
+
+    Authorized licensed use limited to: SHANGHAI UNIVERSITY. Downloaded on November 22,2026 at 13:00:45 UTC from IEEE Xplore. Restrictions apply.
+HUANG et al.: MORE-ERL: LEARNING MOTION RESIDUALS USING EPISODIC REINFORCEMENT LEARNING                                                                          10965
+
+
+
+D. Real-World Experiment                                                             [9] T. Haarnoja, A. Zhou, P. Abbeel, and S. Levine, “Soft actor-critic: Off-
+                                                                                         policy maximum entropy deep reinforcement learning with a stochastic
+   The hardware setup aligns with section V-B, with modifica-                            actor,” in Proc. Int. Conf. Mach. Learn., 2018, pp. 1861–1870.
+tions with respect to real-world calibration between two robots.                    [10] S. Schaal, “Dynamic movement primitives-a framework for motor control
+                                                                                         in humans and humanoid robotics,” in Adaptive Motion of Animals and
+Figs. 1 and 6(c) provide two distinct views of the setup. Initially,                     Machines. Berlin, Germany: Springer, 2006, pp. 261–280.
+the policy is trained in simulation using the procedure outlined                    [11] A. Paraschos, C. Daniel, J. Peters, and G. Neumann, “Probabilistic move-
+in section V-B, achieving a success rate of approximately 95%.                           ment primitives,” in Proc. Adv. Neural Inf. Process. Syst., 2013, vol. 26.
+                                                                                    [12] T. Silver, K. Allen, J. Tenenbaum, and L. Kaelbling, “Residual policy
+The trained policy is subsequently deployed on the real-world                            learning,” 2018, arXiv:1812.06298.
+hardware. Episodes are designed such that the goal of the current                   [13] T. Johannink et al., “Residual reinforcement learning for robot control,”
+episode becomes the starting point of the next, allowing for                             in Proc. 2019 Int. Conf. Robot. Automat., 2019, pp. 6023–6029.
+                                                                                    [14] A. Ranjbar, N. A. Vien, H. Ziesche, J. Boedecker, and G. Neumann,
+seamless sequential rollouts. The policy learned by MoRe-ERL                             “Residual feedback learning for contact-rich manipulation tasks with
+demonstrates a minimal gap in transferring from simulation to                            uncertainty,” in Proc. IEEE/RSJ Int. Conf. Intell. Robots Syst., 2021,
+the real world.                                                                          pp. 2383–2390.
+                                                                                    [15] J. Carvalho, D. Koert, M. Daniv, and J. Peters, “Adapting object-centric
+                                                                                         probabilistic movement primitives with residual reinforcement learning,”
+              VI. LIMITATIONS AND FUTURE WORKS                                           in Proc. IEEE-RAS 21st Int. Conf. Humanoid Robots (Humanoids), 2022,
+                                                                                         pp. 405–412.
+   We proposed MoRe-ERL, a general residual learning frame-                         [16] T. Davchev, K. S. Luck, M. Burke, F. Meier, S. Schaal, and S. Ra-
+work tailored for episodic reinforcement learning. MoRe-ERL                              mamoorthy, “Residual learning from demonstration: Adapting DMPs for
+                                                                                         contact-rich manipulation,” IEEE Robot. Automat. Lett., vol. 7, no. 2,
+can be built on top of any method within the ERL category                                pp. 4488–4495, Apr. 2022.
+and demonstrates significant improvements over learning from                        [17] X. Huang et al., “HIRO: Heuristics informed robot online path planning
+scratch. By identifying the crucial intervals within the reference                       using pre-computed deterministic roadmaps,” in Proc. IEEE/RSJ Int. Conf.
+                                                                                         Intell. Robots Syst., 2022, pp. 8109–8116.
+trajectory and applying residual learning to these segments,                        [18] A. Fishman, A. Murali, C. Eppner, B. Peele, B. Boots, and D. Fox, “Motion
+MoRe-ERL enhances both learning efficiency and task perfor-                              policy networks,” in Proc. Conf. Robot Learn., 2023, pp. 967–977.
+mance. However, although MoRe-ERL is capable of refining the                        [19] X. Huang, G. Sóti, C. Ledermann, B. Hein, and T. Kröger, “Planning with
+                                                                                         learned subgoals selected by temporal information,” in Proc. IEEE Int.
+trajectories and achieved a high success rate, its performance                           Conf. Robot. Automat., 2024, pp. 9306–9312.
+highly depends on the quality of reference trajectories. In case                    [20] F. Grothe, V. N. Hartmann, A. Orthey, and M. Toussaint, “ST-RRT*:
+of poor quality, MoRe-ERL has to make extra effort to escape                             Asymptotically-optimal bidirectional motion planning through space-
+                                                                                         time,” in Proc. Int. Conf. Robot. Automat., 2022, pp. 3314–3320.
+from the pattern provided by the reference trajectory and can not                   [21] N. Ratliff, M. Zucker, J. A. Bagnell, and S. Srinivasa, “CHOMP: Gradient
+demonstrate advantages. Furthermore, while MoRe-ERL offers                               optimization techniques for efficient motion planning,” in Proc. IEEE Int.
+a novel solution to refine trajectories, the timing to trigger and                       Conf. Robot. Autom., 2009, pp. 489–494.
+                                                                                    [22] J. Schulman, J. Ho, A. X. Lee, I. Awwal, H. Bradlow, and P. Abbeel,
+request such refinements is also crucial. An additional high-level                       “Finding locally optimal, collision-free trajectories with sequential convex
+decision-making layer is needed to trigger refinement and select                         optimization,” in Proc. Robot.: Sci. Syst., Berlin, Germany, 2013, vol. 9,
+best suited refinement strategies.                                                       no. 1, pp. 1–10.
+                                                                                    [23] D. Whitley, S. Dominic, R. Das, and C. W. Anderson, “Genetic rein-
+                                                                                         forcement learning for neurocontrol problems,” Mach. Learn., vol. 13,
+                                  REFERENCES                                             pp. 259–284, 1993.
+                                                                                    [24] R. S. Sutton and A. G. Barto, Reinforcement Learning: An Introduction.
+ [1] R. J. Williams, “Simple statistical gradient-following algorithms for con-
+                                                                                         Cambridge, MA, USA: MIT Press, 2018.
+     nectionist reinforcement learning,” Mach. Learn., vol. 8, pp. 229–256,         [25] P. Kicki, D. Tateo, P. Liu, J. Günster, J. Peters, and K. Walas, “Bridging the
+     1992.
+                                                                                         gap between learning-to-plan, motion primitives and safe reinforcement
+ [2] J. Kober and J. Peters, “Policy search for motor primitives in robotics,” in
+                                                                                         learning,” in Proc. 8th Annu. Conf. Robot Learn., 2024, pp. 2655–2678.
+     Proc. Adv. Neural Inf. Process. Syst., 2008, vol. 21, pp. 849–856.
+                                                                                    [26] H. Prautzsch, W. Boehm, and M. Paluszny, Bézier and B-Spline Tech-
+ [3] F. Otto, H. Zhou, O. Celik, G. Li, R. Lioutikov, and G. Neumann,                    niques. Berlin, Heidelberg: Springer, 2002.
+     “MP3: Movement primitive-based (re-) planning policy,” 2023,
+                                                                                    [27] E. Todorov, T. Erez, and Y. Tassa, “MuJoCo: A physics engine for model-
+     arXiv:2306.12729.
+                                                                                         based control,” in Proc. IEEE/RSJ Int. Conf. Intell. Robots Syst., 2012,
+ [4] F. Otto, O. Celik, H. Zhou, H. Ziesche, V. A. Ngo, and G. Neumann,
+                                                                                         pp. 5026–5033.
+     “Deep black-box reinforcement learning with movement primitives,” in
+                                                                                    [28] J. J. Kuffner and S. M. LaValle, “RRT-connect: An efficient approach to
+     Proc. Conf. Robot Learn., 2022, vol. 205, pp. 1244–1265.
+                                                                                         single-query path planning,” in Proc. ICRA. Millennium Conf. IEEE Int.
+ [5] G. Li, Z. Jin, M. Volpp, F. Otto, R. Lioutikov, and G. Neumann, “ProDMP:
+                                                                                         Conf. Robot. Autom. Symposia Proc. (Cat. No 00CH37065), 2000, vol. 2,
+     A unified perspective on dynamic and probabilistic movement primitives,”            pp. 995–1001.
+     IEEE Robot. Automat. Lett., vol. 8, no. 4, pp. 2325–2332, Apr. 2023.
+                                                                                    [29] H. Tan, E. Erdemir, K. Kawamura, and Q. Du, “A potential field method-
+ [6] W. Liao, G. Li, H. Zhou, R. Lioutikov, and G. Neumann, “BMP:
+                                                                                         based extension of the dynamic movement primitive algorithm for imita-
+     Bridging the gap between b-spline and movement primitives,” 2024,
+                                                                                         tion learning with obstacle avoidance,” in Proc. IEEE Int. Conf. Mecha-
+     arXiv:2411.10336.                                                                   tronics Autom., 2011, pp. 525–530.
+ [7] J. Peters and S. Schaal, “Reinforcement learning of motor skills
+                                                                                    [30] D.-H. Park, H. Hoffmann, P. Pastor, and S. Schaal, “Movement repro-
+     with policy gradients,” Neural Netw., vol. 21, no. 4, pp. 682–697,
+                                                                                         duction and obstacle avoidance with dynamic movement primitives and
+     2008.
+                                                                                         potential fields,” in Proc. Humanoids 2008-8th IEEE-RAS Int. Conf. Hu-
+ [8] J. Schulman, F. Wolski, P. Dhariwal, A. Radford, and O. Klimov, “Proximal           manoid Robots, 2008, pp. 91–98.
+     policy optimization algorithms,” 2017, arXiv:1707.06347.
+
+
+
+
+      Authorized licensed use limited to: SHANGHAI UNIVERSITY. Downloaded on November 22,2026 at 13:00:45 UTC from IEEE Xplore. Restrictions apply.
+

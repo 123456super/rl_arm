@@ -1,0 +1,663 @@
+                                                                 Expert Systems With Applications 238 (2024) 121946
+
+
+                                                                       Contents lists available at ScienceDirect
+
+
+                                                          Expert Systems With Applications
+                                                              journal homepage: www.elsevier.com/locate/eswa
+
+
+
+
+Task-oriented safety field for robot control in human-robot collaborative
+assembly based on residual learning
+Cheng Zhu a, 1, Tian Yu b, 1, Qing Chang a, b, *
+a
+    Systems and Information Engineering, University of Virginia, Charlottesville, VA, 22904, USA
+b
+    Mechanical and Aerospace Engineering, University of Virginia, Charlottesville, VA, 22904, USA
+
+
+
+
+A R T I C L E I N F O                                        A B S T R A C T
+
+Keywords:                                                    With the development of smart manufacturing, human-robot collaboration (HRC) is seen as the future of
+Human-Robot Collaboration                                    manufacturing. In a manufacturing environment with HRC, safety has been raising significant attention since the
+Residual Reinforcement Learning                              conventional separation of workspaces between robots and humans is removed. In this paper, a dynamic safety
+Safety Field
+                                                             field is constructed that takes into account the collaborative assembly task requirements and the motions of both
+                                                             humans and robots. This safety field guides robot actions, ensuring that the robot carries out the required tasks
+                                                             while maintaining a safe distance from human workers. Based on the task requirements and safety considerations
+                                                             between humans and robots, a robot motion planning and control problem is formulated. To solve this problem,
+                                                             a hybrid RRL control scheme is proposed where a residual reinforcement learning (RRL) method is developed to
+                                                             combine the safety field-based control method with a deep reinforcement learning (DRL) method. Numerical
+                                                             studies are conducted to evaluate the performance of the proposed, which is compared with a pure deep Q-
+                                                             network (DQN) based method and a rapidly exploring random tree (RRT) method. The simulation results show
+                                                             that the proposed method can effectively optimize robot trajectories and outperforms the DQN-based and the
+                                                             RRT method in terms of computational efficiency.
+
+
+
+
+1. Introduction                                                                                     various manufacturing tasks while ensuring human workers’ safety.
+                                                                                                        The existing methods for safeguarding humans mostly rely on pre­
+    HRC in smart manufacturing settings seeks to allow humans and                                   sumptions of human behaviors, such as safety set (Liu & Tomizuka,
+robots to collaborate in a shared workspace and share resources. Such                               2016) and danger field (Lacevic & Rocco, 2010), where human behav­
+settings aim to leverage humans’ flexibility and cognitive capability and                           iors are often fully recorded and predicted to design a distance-based
+robots’ precision, repeatability, and strength (L. Wang et al., 2019).                              control scheme. However, in real manufacturing scenarios, human
+Human workers’ safety becomes of utmost importance in a fenceless                                   workers’ behaviors are not always predictable. In other applications,
+work environment where humans and robots coexist (Kulić & Croft,                                   robots’ motions are usually executed in a terribly slow manner to pre­
+2007). The robots need to be controlled at every time step to protect the                           vent injuring humans. This results in a rather inefficient system (Weit­
+safety of human workers (Gopinath & Johansen, 2016).                                                schat & Aschemann, 2018).
+    In this paper, HRC in performing assembly tasks is considered. The                                  In recent years, Deep Reinforcement Learning (DRL) has been proven
+main challenges of establishing a safe HRC assembly are twofold. On the                             to be one of the most powerful techniques for robot motion planning in a
+one hand, human workers constantly make decisions, resulting in a                                   dynamic environment (Tamizi et al., 2023). Instead of explicitly pre­
+dynamic change in their positions and velocities (Lin et al., 2018). This                           dicting human operators’ behaviors, DRL methods allow robots to learn
+dynamically changed HRC environment adds more challenges to the                                     behaviors through interaction with their surrounding environments to
+collision avoidance problem of the robot. On the other hand, various                                model the complex interactions and cooperation between humans and
+manufacturing task requirements are complicated, requiring different                                robots (Ray et al., 2019)(Levine, 2018). In addition, DRL offers a
+collaboration and safety criteria (Matheson et al., 2019). An adaptive                              powerful solution to control problems that are difficult to manage using
+motion planning method is much needed to enable efficient HRC for                                   conventional controllers, as deep neural networks enable efficient
+
+
+    * Corresponding author.
+      E-mail address: qc9nq@virginia.edu (Q. Chang).
+    1
+      contributed equally to this work.
+
+https://doi.org/10.1016/j.eswa.2023.121946
+Received 22 December 2022; Received in revised form 29 September 2023; Accepted 29 September 2023
+Available online 5 October 2023
+0957-4174/© 2023 Elsevier Ltd. All rights reserved.
+C. Zhu et al.                                                                                                     Expert Systems With Applications 238 (2024) 121946
+
+
+search and selection of optimal control actions. However, these ad­
+vancements of DRL are not well explored in robot motion planning for
+safe and efficient HRC.
+    Inspired by prior efforts, this paper presents a task-oriented dynamic
+safety field-guided robot motion planning method by leveraging a
+hybrid RRL control scheme to ensure a collision-free HRC assembly
+environment. The contributions of the paper are twofold: 1) A novel
+task-oriented dynamic safety field is constructed by modeling human
+and robot motions, as well as collaborative assembly task requirements.
+This safety field guides the robot’s motion to carry out required tasks
+while ensuring the safety of human workers. 2) The robot motion
+planning in an HRC environment is formulated into an MDP problem. To
+solve the problem and improve computational efficiency, a novel hybrid
+RRL control scheme is developed by combining the safety field-based
+control with DRL.
+    The remainder of the paper is organized as follows. In Section 2, the
+related literature is reviewed. Section 3 introduces the notations and              Fig. 1. Schematic diagram of the assembly task Ti in an HRC environment.
+assumptions used in this paper. The problem is formulated in Section 4.
+The detailed control framework is described in Section 5. The case study           have been figured out and utilized as a contribution to an online tra­
+is given in Section 6, in which the proposed hybrid control method is              jectory generation. A robot control policy comprises decreasing the risk
+compared with a pure learning-based method and a well-used motion                  during the robot movement.
+planning method, RRT. The conclusion is drawn in Section 7.                            Despite the achievements, conventional robot path planning and
+                                                                                   control algorithms heavily rely on mathematical models and expert
+2. Literature review                                                               experience to model the environment (both static configuration and
+                                                                                   dynamics of moving entities). In dynamic and complex HRC environ­
+    Over the last decade, the safety issue has raised increasing interest in       ments, especially with uncertain movement of entities, classic methods
+HRC systems. There is a significant number of studies that focus on                may not be sufficient to generate a reliable path (Lv et al., 2022). To
+modeling and quantifying the safety/danger index of HRC systems                    overcome these challenges, deep learning–based methods have been
+(Nokata et al., 2002)(Ikuta et al., 2003). For example, Heinzmann et al.           developed to learn robot motion plans directly from perceptual infor­
+(Heinzmann & Zelinsky, 2003) propose a quantitative safety restriction             mation of the environment in an end-to-end manner. In recent years,
+to control the torque of robot manipulators in specific configurations.            DRL has been increasingly explored in robot path planning (Ajeil et al.,
+Khatib et al. (Khatib, 1987) propose a potential field-based approach              2020; Botteghi et al., 2020). For instance, (S. Wang et al., 2022)
+that connects the danger and safety assessment to the repulsive and                designed a DQN-based path planning method for collision-free autono­
+attractive potential of the field. Using such a method, the path planning          mous navigation. The trained model was also transferred from two-
+and real-time control of robots can be optimized. However, how to                  dimensional to a complex three-dimensional environment. (Yan et al.,
+represent the relative motion of robots against obstacles is still chal­           2021) proposed a Proximal Policy Optimization (PPO)-based method
+lenging using the classical potential field. In (Lacevic & Rocco, 2010),           combined with a variant of the long short-term memory (LSTM) model
+Lacevic et al. propose a closed-form danger field to do real-time control          to generate optimal angle motions in a marine environment for un­
+based on the kinematic properties of the robot. (Marchidan & Bakolas,              manned surface vehicles. (Li et al., 2021) proposed a deep deterministic
+2020a) propose a novel collision-avoidance vector field (CAVF) based               policy gradient (DDPG) method for free-float dual-arm space robot
+method, in which real-time robot motion plans are generated efficiently            motion planning considering reaching the target, avoiding self-collision
+considering both static and moving obstacles.                                      and velocity of the end-effector.
+    A considerable number of studies can also be found focusing on                     Existing studies have shown the great potential of DRL as an effective
+developing control policies for robots in an HRC environment while                 way to generate collision-free paths in complex and dynamic environ­
+considering safety issues. In (Zhang et al., 2022), an RL method is                ments. However, in DRL, the design of the reward function has a sig­
+introduced with the goal of effectively overseeing the scheduling of               nificant impact on the convergence and performance of the algorithm
+higher-level tasks in human-robot collaborative (HRC) assembly pro­                (Cai et al., 2023). It is still challenging for most studies to efficiently
+cedures. Their method ensures the safety of HRC interactions by                    generate collision-free path planning in an HRC application. In this
+orchestrating tasks sequentially, thereby preventing potential clashes             paper, Residual Reinforcement Learning (RRL) is adopted to overcome
+between human and robot tasks. However, the challenge pertaining to                this challenge (Johannink et al., 2019). In RRL, a pre-existing dynamic
+the simultaneous operation of robot motion control alongside human                 model is leveraged to estimate the expected reward of an action in a
+activities in a shared workspace remains unattended to in their work.              given state (Sutton, 1990) (Chou et al., 2017). By learning a residual on
+This particular challenge is the central focus of the present paper, where         top of a model-based controller, the sampling complexity and action
+a lower-level motion control is needed. Schiavi et al. (Schiavi et al.,            space of the RL agent can be significantly reduced compared with
+2009) propose a real-time robot control framework to ensure HRC                    learning from scratch (Arulkumaran et al., 2017) (Hoel et al., 2020). For
+safety, which utilizes a dynamic control approach to distinguish the               example, in the study of (Johannink et al., 2019), RRL is presented for
+positions of humans and uses and an inactive control approach to deal              robot control. Their primary objective, however, revolves around
+with unanticipated effects. Henrich et al. (Kuhn et al., 2006) abstract the        enhancing the stability and resilience of block insertion tasks through
+behavior of the robots and humans into a state transition diagram, such            the application of RRL. Notably, their work does not directly tackle the
+that the motion of the robot can be optimized based on the state of the            specific issue of robot motion planning within a collaborative human-
+robot and the human obtained through a camera and a force/torque                   robot interaction environment, which is crucial for ensuring safe coop­
+sensor. Guiochet et al. (Guiochet, Powell, Baudin, & Blanquart, 2008)              eration between humans and robots. In contrast, this paper explicitly
+also use a similar mechanism to develop a thorough scheme to facilitate            focuses on this challenge. We leverage the advancements in RRL and
+the specification of safety rules used by a safety monitor. Kulic et al.           introduce a hybrid control strategy that merges a task-oriented safety
+(Kulić & Croft, 2007) propose an online control system to further                 field model with a DQN. This innovative approach allows us to
+develop the safety of human-robot collaboration. Besides, a few risk sets
+
+                                                                               2
+C. Zhu et al.                                                                                                            Expert Systems With Applications 238 (2024) 121946
+
+
+
+
+            Fig. 2. Task constraints between the human worker and the robot. (a) Distance constraints. (b) Position constraints. (c) Velocity constraints.
+
+
+effectively generate collision-free trajectories for the robot while                     Given the shared workspace described above, the following as­
+simultaneously optimizing the time taken to complete the assigned task.               sumptions are adopted in this paper:
+
+3. System description                                                                 1) The starting position and the goal position of the human worker and
+                                                                                         the robot depend on the assembly task.
+    In this paper, we consider an assembly scenario where a human and a               2) At time t, the task requirements are known to all human operators
+robot collaboratively perform an assembly task that requires the robot to                and robots within the assembly workspace.
+not only avoid static obstacles and moving human operators, but also                  3) Since human motion perception/prediction is not an interest of this
+follow the human collaborator in a required proximity to accomplish the                  paper, we assume that the human’s motion and velocity is observable
+task. A 2D sketch of an HRC assembly task is shown in Fig. 1, where both                 by the robot by using existing technologies, and the observation error
+the human and the robot are treated as point masses. The rectangle                       is not considered.
+border defines the shard workspace, where the static obstacles are                    4) The static obstacles at any position o(x, y) in the environment is
+presented by blue blocks. The staring and goal position of the human is                  known and are fully observable by the robot. In addition, the static
+represented by H0 and Hf . Similarly, the starting and goal position of the              obstacles will be represented by discretized elements whose size is
+robot is denoted as R0 and Rf . To perform the task, trajectories of the                 heuristically determined. For each such element, the position is
+human and the robot are denoted as the solid and dashed line respec­                     represented by its center position and a tolerance around the center
+tively. The following notations are used:                                                position, δi , is predetermined based on the scenario at hand.
+
+1) T i denotes the ith task in this assembly stage,i = 1, 2, 3, ⋯, N.                    For this HRC, the task requirements imposed to the robot at time t
+                                                             [            ]
+2) R(t) denotes the position of the robot at time t, R(t) = rx (t), ry (t) .          can be characterized by distance, position and velocity requirements as
+3) H(t) denotes the position of the human worker at time t, H(t) =                    shown in Fig. 2.
+   [                 ]
+    hx (t), hy (t) .
+                                                                                       • Distance constraints: The robot and the human need to keep a
+4) V r (t) denotes the velocity of the robot at time t, V r (t) =
+   [                 ]                                                                   required safe and close distance at any time t as
+     vrx (t), vry (t) .                                                                  {|R(t) − H(t) | ≥ ri , |R(t) − H(t) | ≤ ro }, where ri is the radius of
+5) V h (t) denotes the velocity of the human worker at time t, V h (t) =                 inner border of a required region and ro is the radius of outer border
+   [                 ]
+                                                                                         of a required region.
+     vhx (t), vhy (t) .
+                                                                                       • Position constraints: At time t, the robot needs to reach a specific
+6) Ci (t) denotes the task requirements imposed to the robot for the ith                 position R(t) = (x, y).
+   task at time t                                                                      • Velocity constraints: To accomplish a specific task, the angle β(t)
+7) Oi denotes the center position of the ith discretized obstacles,Oi = [x,              between the direction of robot velocity and the human worker ve­
+    y]                                                                                   locity needs to be within a certain range as βl < β (t) < βu .
+8) o(x, y) denotes whether there is a static obstacle at the position (x,y),
+   if o(x, y) = 1, there is a static obstacle, otherwise o(x, y) = 0
+                                                                                         Hence the task requirements of the ith assembly task at any time t can
+9) β(t) denotes the angle between the direction of robot velocity and the
+                                                                                      be summarized as:
+    human worker velocity at time t, β(t) = cos− 1 |VVr (t)          .
+                                                            r    h
+                                                        (t)•V (t)
+
+                                                                                                                                                                       (1)
+                                                            ‖V h (t)|
+                                                                                      Ci = [ri , ro , βu , βl , x, y]’
+
+
+
+
+Fig. 3. The forces acting on the robot in 2-D workspace. (a) Attraction between the goal position and current position. (b) Force between the human worker and the
+robot. (c) Repulsive force from the obstacles.
+
+                                                                                  3
+C. Zhu et al.                                                                                                               Expert Systems With Applications 238 (2024) 121946
+
+
+                                                                                                                                        (          )            (       )
+4. Problem formulation                                                               →            ⃒                  ⃒2                      Rro →            1 Rri →
+                                                                                     F 2 (t) = e2 ⃒V r (t) − V h (t) ⃒ →n 2 + e3 R2ro                n 3 + e4 2           n4   (4)
+                                                                                                                                            |Rro |           Rri |Rri |
+    For an assembly process in this HRC scenario, the robot needs to
+follow the human collaborator’s motion determined by the task re­                        where Rro = (|R(t) − H(t) | − ro ), Rri = (ri − |R(t) − H(t) | ), which are
+quirements for collaboration for the assembly task T i . For example, in             shown in Fig. 3 (b). e2 , e3 , e4 are the weight of each term in this force,
+Fig. 1, given a task T i , the human worker needs to move from H(to ) to             and →n 2, →
+                                                                                               n 3, →n 4 are the direction unit vector, which is always along the
+  ( )
+H tg . Knowing this, the robot needs to plan an efficient motion from                line between the human workers and the robot. The first term considers
+           ( )
+R(to ) to R tg by complying with task requirements described in Ci ,                 the relative velocity between the robot and the human. The larger the
+                                                                                     velocity difference (for both the direction and the magnitude), the larger
+while not colliding with other static and moving obstacles in this
+                                                                                     the potential force attempting to guide the robot moving in a direction
+workspace.
+    We can describe the robot’s dynamics as                                          and the magnitude close to that of the human worker, with →          n 2 directing
+                                                                                     to the robot. The second and the third terms are the forces intended to
+Ṙ(t + 1) = f (R(t), U(t)))                                               (2)        drive        the         robot        moving         in        the          region
+     where U(t) is the control input that depends on the current state of            {|R(t) − H(t) | ≥ ri , |R(t) − H(t) | ≤ ro }, with →
+                                                                                                                                        n 3 directing to the human
+the robot and the human, as well as the task requirement. Hence, U(t) =              worker and →  n 4 directing to the robot. Note that →   n 3 is corrected by the
+                                                                                                   Rro                                                R
+ g(R(t), H(t), Ci ). Therefore, the problem can be formulated as a control           unit vector R , and →    n 4 is corrected by the unite vector Rri , depending
+                                                                                                  | ro |                                             | ri |
+problem as: Given a task T i , task requirements Ci , the robot’s current
+                                                                                     on the relative position of the robot and the human worker.
+state R(t), and the human current observation H(t), design a policy for
+                                                                                         The force between the robot and static obstacles. This force will drive
+control input U(t) that can drive the robot’s movement in complying
+                                                                                     the robot away from the static obstacles in the environment. Assuming
+with Ci while avoiding static and moving obstacles.
+                                                                                     there are k discretized static obstacles, the force can be written in a
+     Due to the computational efficiency of the field-based methods in
+                                                                                     vector summation as:
+generating feasible motion plans for real-time applications (Marchidan
+& Bakolas, 2020b), we formulate a task-oriented dynamic safety field in              →            ∑k             1        →
+                                                                                     F 3 (t) = e5                         n Oi                                                 (5)
+this work to facilitate the development of control function U(t) that can                          i=1
+                                                                                                          (R(t) − Oi )2
+guide the robot to accomplish an assembly task by navigating in a
+                                                                                        where e5 is the weight of this force, and →    n Oi is the direction unit
+complicated environment with static and moving obstacles. As shown in
+Fig. 3, three potential forces that affect the robot’s motion are                    vector, which is along the line of the robot and the ith discretized obstacle
+considered:                                                                          element and directs to the robot.
+                                                                    →                   Therefore, the total potential force can be expressed as a vector sum
+     The force between the robot and the robot goal position, F 1 (t),                  → →         →      →
+which attracts the robot to the goal position. The force at time t can be            as F = F 1 + F 2 + F 3 . As such, the control function can be defined as
+written as                                                                           the total potential force as
+
+ →            ⃒          ⃒2                                                                 → →       →     →                                                                  (6)
+ F 1 (t) = e1 ⃒R(t) − Rf ⃒ →n1                                         (3)           U(t) = F = F 1 + F 2 + F 3
+
+   where Rf is the goal position of the robot, R(t) is the position of the                 This U(t) considers all the safety concerns and the task requirements.
+                                                                                     More importantly, such a control function will avoid the problem of
+robot at time t, e1 is the weight of this force, and →
+                                                     n 1 is the direction unit
+                                                                                     local minima (trapped states) (Lee et al., 2010) in traditional potential
+vector of the force, which is along the line of the starting and the goal
+                                                           →                         field method since the human robot collaborative task requirements and
+position of the robot and directs to the goal position. F 1 (t) is treated as        the human worker’s motion, i.e., the appropriate combination of po­
+gravitational force to pull the robot to the goal position (Mbede et al.,                            → →             →
+                                                                                     tential force F 1 , F 2 and F 3 will guide the robot’s movement. Indeed,
+2003).
+                                                             →                       the contribution of each potential force that is represented by the weight
+   The force between the robot and the human worker, F 2 (t). This force             ei , i = 1, 2, 3, 4, 5, is the key to determine an optimal control policy that
+ensures the aforementioned task requirements on distance, velocity, and              can guide the robot to navigate the HRC environment and safely
+position. Therefore, the force can be written as:                                    collaborate with the human worker. This control policy depends on the
+                                                                                     real-time status of the environment, robots, and human workers.
+
+
+
+
+                                                 Fig. 4. Schematic diagram of the hybrid RRL control scheme.
+
+                                                                                 4
+C. Zhu et al.                                                                                                       Expert Systems With Applications 238 (2024) 121946
+
+
+5. Optimal control policy through residual Reinforcement                           obstacles, the associated weight e1 and e5 can be derived by using the
+learning                                                                           conventional potential field method as in (Hoel et al., 2020). On the
+                                                                                                          →
+                                                                                   other hand, the force F 2 and the associated e2 , e3 , e4 are the results of
+    Using the control function in Eqn. (6), the robot’s motion can be              human-robot interaction based on the task requirement, which will be
+adapted to the dynamic environment. However, identifying the contri­               learned by RL.
+bution of each potential force is inherently hard using conventional
+control methods, which requires significant control tuning effort.                 5.2. Reinforcement learning problem
+Therefore, in this paper, we divide the control problem formulated in
+previous section into a “static” and a “dynamic” part, which can be                   The most common framework for RL is Markov Decision Process
+handled with conventional potential field method and RL-based method               (MDP), which is a stochastic process that models sequential decision
+respectively. The final control command combines the output of both                                                                                 →
+                                                                                   making in uncertain environments. The problem to optimize F 2 and the
+conventional controller and RL.
+                                                                                   associated e2 , e3 , e4 can be formulated as an MDP. For each time step, t,
+    Since static obstacles and the task to be performed are usually
+                                    →       →                                      given the state of the environment, st , the robot selects an action, at , and
+known, the “static” portion, i.e., F 1 and F 3 can be partially handled            receives a reward rt . The robot aims to learn a policy, π(a|s), which
+with methods based on conventional potential field (J. Sun et al., 2017).          maximizes the expected discounted return. Estimating the expected re­
+Based on a previous work (Singh et al., 2017), the coefficient e1 and e5 of        turn starting from state s, taking action a, and following policy π, we can
+                          →        →
+the potential field force F 1 and F 3 can be chosen from e1 ∈ (0, 1] and           obtain the action-value function as qπ (s, a) = Eπ [Gt | st = s,at = a]. The
+e5 ∈ (0, 1].                                                                       robot explores the environment to approximate the optimal action-value
+                                      →
+    To determine the coefficient of F 2 , which is the key part of the             function, denoted as q* and defined as q* (s, a) = maxqπ (s, a).
+                                                                                                                                              π
+control problem, one has to search all possible coefficients for each                   Before we can apply RL algorithms to obtaining the ultimate policy,
+human and robot state, which is a non-polynomial (NP) hard problem.                we need to properly define the three key components, i.e., state st , action
+To solve this navigation problem, existing studies utilize optimization            at , and reward function rt , in the MDP that models the path planning
+approaches such as sequential convex optimization (Singh et al., 2017),            problem.
+Monte-Carlo based rapidly exploring random trees (RRT) method
+(Naderi et al., 2015). However, the computational efforts of these                 A. HRC System State Definition
+methods are often too high for robot motion planning in HRC
+applications.                                                                           In determining the human-robot interaction, both the human’s and
+    Alternatively, RL is one of the powerful techniques for robot motion           the robot’s kinematic information are considered into the representation
+planning in a dynamic environment (Tamizi et al., 2023; Yu & Chang,                of the HRC system state. Therefore, the state of the system can be defined
+2022). In RL, an agent interacts with the environment, and is rewarded             as:
+for choosing the best action in each state. With the development of deep                  [                           ]
+neural network (DNN) in recent years, DRL techniques such as Soft Actor             st = R(t), H(t), V r (t), V h (t)                                      (9)
+Critic (SAC) (W. Sun et al., 2022), deep deterministic policy gradient
+                                                                                       Given the state st , one should be able to fully comprehend the HRC
+(DDPG) (Kuo et al., 2022) and Exploitation of Abstract Symmetry of
+                                                                                   system status such that an action that suits the status can be determined.
+Environments (EASE) (Gupta & Najjaran, 2022) have been employed in
+different robot motion planning problems. In order to leverage the safety
+                                                                                   B. Robot Action Definition
+field control method and the flexibility of RL, a hybrid RRL control
+scheme is proposed in this paper. The framework is shown in Fig. 4.
+                                                                                        From the previous discussion, the robot motion is decided by po­
+                                                                                                                                                     →
+                                                                                   tential forces. For the residual control problem, potential force F 2 will
+5.1. Control framework                                                             be optimized. Therefore, the determination of the associated weight e2 ,
+                                                                                   e3 , e4 is the action. The action of the RL agent can be defined as
+   Instead of explicitly designing a feedback control system, we can
+                                                                                   at = [e2 (t), e3 (t), e4 (t)]                                                (10)
+specify the goal via a reward function. The reward functions can depend
+on both the robot and the human worker’s state, which can be repre­
+sented as:                                                                         C. Reward Function
+rt = g1 (sr ) + g2 (sr , sh )                                           (7)
+                                                                                       In MDP, rt (st+1 , st , at ) is the immediate reward received after transi­
+    where sr denotes the robot’s state, g1 (sr ) represents a geometric            tion from state st to state st+1 , due to action at . Therefore, a reward
+relationship of the robot relative to the static obstacles and the known           function maps each perceived state of the HRC system to a number,
+tasks, such as desired distance or trajectory, sh is the state of the human        indicating the desirability of that state. In expecting the robot to effi­
+worker, g2 (sr , sh ) represents the reward for keeping the task re­               ciently finish its own task by complying with the task requirements
+quirements for the robot.                                                          while not colliding with all kinds of obstacles, we define an accumulated
+    The key insight of residual RL is that in many tasks, g1 (sr ) can be          reward r as:
+easily optimized a priority of any environment interaction by conven­                   {      (          )
+tional controllers, while g2 (sh ) may be easier to learn with RL. The                    Ra + Tm − tf + tin             if there is no collision
+                                                                                    r=                                                                       (11)
+hybrid control policy can be represented as                                                c                             if collision happens
+U(t) = πp (sr ) + πθ (sr , sh )                                         (8)            where constant Tm is the time limit for the robot to move from the
+                                                                                   start location to the goal region. The constant Ra > 0 is a fixed empirical
+      where πp (sr ) is generated by the conventional control policy and
+                                                                                   reward for the robot to successfully arrive at the goal region within Tm .
+π θ (sr , sh ) is the learned policy optimized by RL algorithm. The RL agent
+                                                                                   The variable tf is the actual finish time for the robot to arrive at the goal
+and the conventional controller will generate optimal real-time motion
+                                                                                   region. tin is the overall time that the robot complies with the task re­
+planner for the robot by tuning the weight of each potential force. Since
+                    →                                                              quirements by staying in the required region specified by Eqn. (1). The
+the potential force F 1 relates to the determined task’s final position and        constant c is the penalty (a large negative number) when a collision
+                    →
+the potential force F 3 are the summation forces to avoid known static             occurs (either in simulation or a forced stop in real experiments to avoid
+
+                                                                               5
+C. Zhu et al.                                                                                                           Expert Systems With Applications 238 (2024) 121946
+
+
+actual collisions). We seek to maximize the accumulated reward to
+enable the robot to finish the task safely (in terms of avoiding static and
+moving obstacles) and efficiently (in terms of complying to task re­
+quirements and faster finishing time).
+
+D. Applying DQN to Obtain Optimal Control Policy
+
+    A variety of algorithms have been proposed to obtain the optimal
+policy for MDP. Q-learning, as a typical model-free RL algorithm, is one
+of the most widely used algorithms (Huang et al., 2020). A policy π * in
+standard Q-learning is constructed by selecting the action a with the
+highest Q-values, Q* (s,a), at each state s. The naïve Q-learning algorithm
+utilizes a large table to record the state-action values (Huang et al.,
+2020), which is hard to scalable and applied to problems with large state
+spaces.
+    In this HRC system, the state space is huge. For example, in the
+experiment, an HRC shared workspace is discretized into 104 × 104 , and
+the velocity of the human and the robot are chosen from [0.0, 5.0], then                          Fig. 5. Simulation environment of the HRC assembly task.
+the total states of the system can be easily above 1018 . In this situation,
+using Q-learning is not efficient. Therefore, deep RL (DRL) algorithms,                  based method (S. Wang et al., 2022), where DQN is used to learn all
+specifically, Deep Q-Network (DQN) (Huang et al., 2020) will be                          coefficients of potential forces in Eqn. (6); 2) local RRT method (Shi
+adopted to address the difficulties.                                                     et al., 2022) are included for comparisons. Based on the results of the
+    The basic idea behind DQN is the use of a deep neural network (DNN)                  case study, three key conclusions can be drawn: (1) the proposed hybrid
+function approximator with weights {θ} as a Q-network (Arulkumaran                       RRL control scheme is proficient in generating collision-free trajectories
+et al., 2017). In DQN, the Q-values are approximated with a neural                       while optimizing the task completion time for the robot; (2) in offline
+network θ, i.e.                                                                          training, the proposed hybrid RRL method outperforms the pure RL-
+Q(s, a; θ) ≈ Q(a, s)                                                          (12)       based method in training efficiency; (3) during online execution, when
+                                                                                         provided with ample computing time, all methods can attain compara­
+    Instead of filling a large table, the DQN seeks to iteratively update the            ble task completion times. However, notably, the proposed hybrid RRL
+neural network parameters θ, which could well approximate the Q-                         method exhibits superior computational efficiency compared to both the
+values, until the near optimal policy π* (a|s) is obtained. Like the naïve Q-            pure RL-based method and the RRT method.
+learning, the near optimal policy given by the neural network θ is a
+deterministic policy.                                                                    6.1. Experiment environment description
+           ⎧
+           ⎨ 1 if a = arg max {Q(s, a’ ; θ) }
+  *
+ π (a|s) =                   a’ ∈A(s)
+                                                                         (13)                The experiment involving HRC assembly task is conducted within the
+           ⎩
+             0 otherwise                                                                 setting depicted in Fig. 5. The obstacles shown, represented by blue
+                                                                                         squares, are intentionally arranged to emulate a typical workspace
+   In this section, we use DQN to obtain the residual control policy in                  environment commonly encountered in practical scenarios. To ensure
+              →
+determining F 2 defined by Eqn. (4). The full algorithm is shown in                      confidentiality, we have opted to present solely the schematic repre­
+Algorithm 1.                                                                             sentation derived from an authentic assembly workspace. These obsta­
+   ALGORITHM I.                                                                          cles encompass a range of elements, including stationary machinery,
+   DEEP Q-LEARNING IN RRL.                                                               equipment, and assembly components, as well as dynamic elements such
+  Initialize action-value function Q with random weights                                 as the movement of personnel or other robots. This arrangement effec­
+  Initialize the replay memory D                                                         tively captures the combination of both static and dynamic obstacles,
+  for episode = 1, M do                                                                  effectively illustrating the intricate challenges that a robot might
+  for t = 1, T do                                                                        encounter while navigating through the shared workspace.
+  With probability ∊ select a random action a(t)                                             In this experiment, human workers adhere to a predefined path.
+    Otherwise select a(t) = maxQ(st , a, θ)
+                              a∈A                                                        Meanwhile, the robots are tasked with maintaining an appropriate and
+  Execute action a(t), observe reward rt and move the robot from st to st+1
+                                                                                         secure proximity to the human workers, contingent upon the specific
+  Store transition (st , a(t), rt , st+1 ) in D
+  Sample random minibatch of transition from D
+                                                                                         demands of the task. To assess the system performance, the simulated
+             {
+                            rt                     for terminal st
+                                                                                         workspace, covering an area of 10 × 10 m2 , is discretized with the grid
+    Set yt = rt + maxQ (st , a, θ)
+                     a∈A
+                             old              for non − terminal st+1                    size of 0.01 × 0.01 m2 . The staring (H0 ) and goal position (Hf ) of the
+    Perform a gradient descent step on (y − Q(st , at , θ) )2                            human worker are generated randomly in the workspace. Accordingly,
+    end for                                                                              the starting (R0 ) and goal position (Rf ) of the robot are generated
+  end for                                                                                randomly within a close adjacent (1 m) to H0 and Hf . Both the robot and
+                                                                                         human can only occupy a single grid point at any time step t. 10 ob­
+6. Case study                                                                            stacles represented by 0.01 × 0.01 m2 blue squares are placed in the
+                                                                                         workspace. The magnitude of robot velocity is set to 0.1 m/s in the
+    This section presents simulation experiments conducted on an HRC                     experiment.
+assembly task to demonstrate the effectiveness and efficiency of the
+proposed method. The performance of the proposed method is evaluated                     6.2. Offline training of the hybrid RRL controller
+using two metrics: (1) computing time to achieve a steady motion
+planning policy in offline training and computational efficiency in on­                      To facilitate offline training, we generated 100 tasks with randomly
+line execution; (2) completion time of the task. To assess the perfor­                   selected starting and goal positions for both human workers and robots,
+mance of the proposed method, two alternative methods: 1) pure RL-                       as well as obstacle positions on grid points. This diverse task set allows
+
+                                                                                     6
+C. Zhu et al.                                                                                                        Expert Systems With Applications 238 (2024) 121946
+
+
+                                                                                      action space. In contrast, the hybrid RRL controller combines a con­
+                                                                                      ventional safety field controller with Deep Reinforcement Learning
+                                                                                      (DRL), resulting in a more streamlined action space. This efficiency
+                                                                                      enhances the generation of optimal motion planning policies, contrib­
+                                                                                      uting to its faster training pace.
+
+
+                                                                                      6.3. Online execution of the trained hybrid control policy
+
+                                                                                          After training, the online execution of the proposed hybrid RRL
+                                                                                      controller is evaluated and compared with the pure RL-based method
+                                                                                      and a local RRT method (Guiochet, Powell, Baudin, Blanquart, et al.,
+                                                                                      2008). 10 new tasks are initialized randomly, and 20 trials of execution
+                                                                                      are conducted for each task. The completion time and the computing
+                                                                                      time of each method are shown in Fig. 7 (a) and (b) respectively. As
+                                                                                      observed in Fig. 7 (a), when an adequate amount of computing time is
+                                                                                      provided, there is no substantial distinction in the completion time
+                                                                                      achieved by various methods. This outcome stems from the fact that all
+                                                                                      methods rely on searching for optimal task completion times. Conse­
+Fig. 6. Training process of the proposed hybrid RRL controller and the pure RL-       quently, insignificant differences in solutions are expected, as any sig­
+based method.                                                                         nificant disparity would question the validity of the solution algorithms.
+                                                                                          However, it is worth highlighting that Fig. 7 (b) illustrates a signif­
+us to evaluate the system’s performance across various scenarios. We                  icant distinction: the proposed hybrid RRL method outperforms both the
+utilized Algorithm 1 to train the hybrid RRL controller in Python on a 4-             pure RL-based method and the RRT method in terms of computational
+core Rivanna processor with an Nvidia GPU, aiming to achieve collision-               efficiency. This phenomenon arises due to the approach employed by the
+free paths. The training spanned 1600 episodes, with reward accumu­                   RRT method, which involves searching the entire working space to
+lation monitored every 50 episodes. To facilitate comparison, we also                 generate the robot trajectory. Consequently, whenever tasks change, the
+incorporated a purely RL-based approach.                                              robot is compelled to re-explore the entire space to identify a collision-
+    In Fig. 6, the training progress of these two methods is depicted, with           free trajectory. In contrast, the proposed hybrid RRL controller and the
+the hybrid RRL controller represented by the blue line and the pure RL-               pure RL-based method possess the capability to directly create motion
+based method by the red line. Notably, the hybrid RRL controller                      planning strategies based on the neural network they were trained on.
+demonstrated a significant and sustained increase in accumulated                      This attribute significantly curtails the time required for online execu­
+reward, stabilizing at a value between 700 and 800 episodes. In contrast,             tion. Moreover, it is noteworthy that the pure RL-based method boasts a
+the pure RL-based method only began to exhibit improved rewards after                 larger action space compared to the proposed hybrid RRL controller. As
+1200 episodes. This outcome underscores the clear advantage of the                    a result, the pure RL-based method necessitates more time to attain a
+hybrid RRL controller in the training process. While there is no sub­                 steady optimal control policy during online execution, in contrast to the
+stantial disparity in the final rewards achieved by the proposed hybrid               proposed hybrid RRL controller. In practical applications, the efficiency
+RRL controller and the pure RL-based method, it is important to high­                 of computation holds utmost importance for online execution. Within
+light the significant difference in training times. The pure RL-based                 this context, the proposed RRL approach proves notably advantageous
+method’s slower training pace is attributed to the need to learn static               in providing optimal solutions that significantly enhance the facilitation
+force coefficients from scratch, leading to a considerably expanded                   of online execution.
+                                                                                          In summary, the effectiveness and efficiency of the proposed hybrid
+
+
+
+
+Fig. 7. Online Execution of the hybrid RRL controller, pure RL-based method and the RRT method. (a) Task completion time of 10 different tasks using the hybrid
+RRL controller, pure RL-based method and the RRT method. (b) Computing time of 10 different tasks using the hybrid RRL controller, pure RL-based method and the
+RRT method.
+
+                                                                                  7
+C. Zhu et al.                                                                                                                              Expert Systems With Applications 238 (2024) 121946
+
+
+RRL control scheme are substantiated by its ability to generate optimal                            Hoel, C. J., Driggs-Campbell, K., Wolff, K., Laine, L., & Kochenderfer, M. J. (2020).
+                                                                                                        Combining Planning and Deep Reinforcement Learning in Tactical Decision Making
+collision-free trajectories for the robot, offering notable advantages over
+                                                                                                        for Autonomous Driving. IEEE Transactions on Intelligent Vehicles, 5(2), 294–305.
+alternative methods.                                                                                    https://doi.org/10.1109/TIV.2019.2955905
+                                                                                                   Huang, J., Chang, Q., & Arinez, J. (2020). Deep reinforcement learning based preventive
+                                                                                                        maintenance policy for serial production lines. Expert Systems with Applications, 160,
+7. Conclusion
+                                                                                                        113701. https://doi.org/10.1016/j.eswa.2020.113701
+                                                                                                   Ikuta, K., Ishii, H., & Nokata, M. (2003). Safety evaluation method of design and control
+    In this paper, a task-oriented dynamic safety field is built to guide the                           for human-care robots. International Journal of Robotics Research, 22(5), 281–297.
+robot motion in a dynamic HRC manufacturing assembly environment,                                       https://doi.org/10.1177/0278364903022005001
+                                                                                                   Johannink, T., Bahl, S., Nair, A., Luo, J., Kumar, A., Loskyll, M., Ojea, J. A., Solowjow, E.,
+which can map task constraints to spatial and temporal constraints for                                  & Levine, S. (2019). Residual reinforcement learning for robot control. Proceedings -
+robot motion to ensure a safe and smooth collaboration between human                                    IEEE International Conference on Robotics and Automation, 2019-May, 6023–6029.
+workers and robots. A hybrid RRL controller is designed to leverage the                                 https://doi.org/10.1109/ICRA.2019.8794127.
+                                                                                                   Khatib, O. (1987). A Unified Approach for Motion and Force Control of Robot
+dynamic safety field and DRL algorithms to address the complexity                                       Manipulators: The Operational Space Formulation. IEEE Journal on Robotics and
+involved in robot control in HRC manufacturing systems. The efficiency                                  Automation, 3(1), 43–53. https://doi.org/10.1109/JRA.1987.1087068
+and effectiveness of the hybrid RRL controller is verified using simula­                           Kuhn, S., Gecks, T., & Henrich, D. (2006). Velocity control for safe robot guidance based
+                                                                                                        on fused vision and force/torque data. IEEE International Conference on Multisensor
+tion studies. In future work, state-of-the-art DRL methods will be applied                              Fusion and Integration for Intelligent Systems. https://doi.org/10.1109/
+to further enhance the proposed approach, extending it to 3D work­                                      MFI.2006.265623
+spaces and more realistic scenarios.                                                               Kulić, D., & Croft, E. (2007). Pre-collision safety strategies for human-robot interaction.
+                                                                                                        Autonomous Robots. https://doi.org/10.1007/s10514-006-9009-4
+                                                                                                   Kuo, P. H., Hu, J., Lin, S. T., & Hsu, P. W. (2022). Fuzzy Deep Deterministic Policy
+CRediT authorship contribution statement                                                                Gradient-Based Motion Controller for Humanoid Robot. International Journal of Fuzzy
+                                                                                                        Systems, 24(5), 2476–2492. https://doi.org/10.1007/s40815-022-01293-0
+                                                                                                   Lacevic, B., & Rocco, P. (2010). Kinetostatic danger field - A novel safety assessment for
+   Cheng Zhu: Conceptualization, Methodology, Software, Validation,
+                                                                                                        human-robot interaction. In IEEE/RSJ 2010 International Conference on Intelligent
+Writing – original draft. Tian Yu: Conceptualization, Methodology,                                      Robots and Systems, IROS 2010 - Conference Proceedings. https://doi.org/10.1109/
+Writing – original draft, Writing – review & editing. Qing Chang: Su­                                   IROS.2010.5649124
+pervision, Conceptualization, Methodology, Writing – original draft,                               Lee, J., Nam, Y., & Hong, S. (2010). Random force based algorithm for local minima
+                                                                                                        escape of potential field method. In 11th International Conference on Control,
+Writing – review & editing.                                                                             Automation, Robotics and Vision. https://doi.org/10.1109/ICARCV.2010.5707422
+                                                                                                   Levine, S. (2018). Reinforcement Learning and Control as Probabilistic Inference. Tutorial
+                                                                                                        and Review.
+Declaration of Competing Interest
+                                                                                                   Li, Y., Hao, X., She, Y., Li, S., & Yu, M. (2021). Constrained motion planning of free-float
+                                                                                                        dual-arm space manipulator via deep reinforcement learning. Aerospace Science and
+    The authors declare that they have no known competing financial                                     Technology, 109, 106446. https://doi.org/10.1016/j.ast.2020.106446
+                                                                                                   Lin, H. C., Liu, C., & Tomizuka, M. (2018). Fast Robot Motion Planning with Collision
+interests or personal relationships that could have appeared to influence
+                                                                                                        Avoidance and Temporal Optimization. 2018 15th International Conference on
+the work reported in this paper.                                                                        Control, Automation, Robotics and Vision, ICARCV 2018. https://doi.org/10.1109/
+                                                                                                        ICARCV.2018.8581194.
+Data availability                                                                                  Liu, C., & Tomizuka, M. (2016). Algorithmic safety measures for intelligent industrial co-
+                                                                                                        robots. Proceedings - IEEE International Conference on Robotics and Automation, 2016-
+                                                                                                        June(i), 3095–3102. https://doi.org/10.1109/ICRA.2016.7487476.
+    Data will be made available on request.                                                        Lv, Q., Zhang, R., Liu, T., Zheng, P., Jiang, Y., Li, J., … Xiao, L. (2022). A strategy transfer
+                                                                                                        approach for intelligent human-robot collaborative assembly. Computers & Industrial
+                                                                                                        Engineering, 168, 108047.
+Acknowledgements                                                                                   Marchidan, A., & Bakolas, E. (2020a). Collision avoidance for an unmanned aerial
+                                                                                                        vehicle in the presence of static and moving obstacles. Journal of Guidance, Control,
+   This work is supported by the U.S. National Science Foundation                                       and Dynamics, 43(1), 96–110. https://doi.org/10.2514/1.G004446
+                                                                                                   Marchidan, A., & Bakolas, E. (2020b). Collision avoidance for an unmanned aerial
+(NSF) Grant CMMI1853454                                                                                 vehicle in the presence of static and moving obstacles. Journal of Guidance, Control,
+                                                                                                        and Dynamics, 43. https://doi.org/10.2514/1.G004446
+References                                                                                         Matheson, E., Minto, R., Zampieri, E. G. G., Faccio, M., & Rosati, G. (2019).
+                                                                                                        Human–Robot Collaboration in Manufacturing Applications: A Review. Robotics
+                                                                                                        2019, Vol. 8, Page 100, 8(4), 100. https://doi.org/10.3390/ROBOTICS8040100.
+Ajeil, F. H., Ibraheem, I. K., Azar, A. T., & Humaidi, A. J. (2020). Grid-based mobile robot
+                                                                                                   Mbede, J. B., Huang, X., & Wang, M. (2003). Robust neuro-fuzzy sensor-based motion
+    path planning using aging-based ant colony optimization algorithm in static and
+                                                                                                        control among dynamic obstacles for robot manipulators. IEEE Transactions on Fuzzy
+    dynamic environments. Sensors (Switzerland), 20(7). https://doi.org/10.3390/
+                                                                                                        Systems. https://doi.org/10.1109/TFUZZ.2003.809906
+    s20071880
+                                                                                                   Naderi, K., Rajamaki, J., & Hamalainen, P. (2015). RT-RRT*: A real-time path planning
+Arulkumaran, K., Deisenroth, M. P., Brundage, M., & Bharath, A. A. (2017). Deep
+                                                                                                        algorithm based on RRT*. Proceedings of the 8th ACM SIGGRAPH Conference on
+    reinforcement learning: A brief survey. IEEE Signal Processing Magazine, 34(6),
+                                                                                                        Motion in Games, MIG 2015. https://doi.org/10.1145/2822013.2822036.
+    26–38. https://doi.org/10.1109/MSP.2017.2743240
+                                                                                                   Nokata, M., Ikuta, K., & Ishii, H. (2002). Safety-optimizing method of human-care robot
+Botteghi, N., Sirmacek, B., Mustafa, K. A. A., Poel, M., & Stramigioli, S. (2020). On
+                                                                                                        design and control. Proceedings - IEEE International Conference on Robotics and
+    Reward Shaping for Mobile Robot Navigation: A Reinforcement Learning and SLAM
+                                                                                                        Automation, 1991–1996. https://doi.org/10.1109/robot.2002.1014833
+    Based Approach. http://arxiv.org/abs/2002.04109.
+                                                                                                   Ray, A., Achiam, J., & Openai, D. A. (2019). Benchmarking Safe Exploration in Deep
+Cai, J., Du, A., Liang, X., & Li, S. (2023). Prediction-Based Path Planning for Safe and
+                                                                                                        Reinforcement Learning. ArXiv Preprint.
+    Efficient Human-Robot Collaboration in Construction via Deep Reinforcement
+                                                                                                   Schiavi, R., Bicchi, A., & Flacco, F. (2009). Integration of active and passive compliance
+    Learning. Journal of Computing in Civil Engineering, 37(1), 1–10. https://doi.org/
+                                                                                                        control for safe human-robot coexistence. Proceedings - IEEE International Conference
+    10.1061/(asce)cp.1943-5487.0001056
+                                                                                                        on Robotics and Automation, 259–264. https://doi.org/10.1109/
+P.-W. Chou D. Maturana S. Scherer Improving Stochastic Policy Gradients in Continuous
+                                                                                                        ROBOT.2009.5152571
+    Control with Deep Reinforcement Learning using the Beta Distribution 2017 PMLR
+                                                                                                   Shi, W., Wang, K., Zhao, C., & Tian, M. (2022). Obstacle Avoidance Path Planning for the
+    834 843.
+                                                                                                        Dual-Arm Robot Based on an Improved RRT Algorithm. Applied Sciences
+Gopinath, V., & Johansen, K. (2016). Risk Assessment Process for Collaborative Assembly
+                                                                                                        (Switzerland), 12(8). https://doi.org/10.3390/app12084087
+    – A Job Safety Analysis Approach. Procedia CIRP, 44, 199–203. https://doi.org/
+                                                                                                   Singh, S., Majumdar, A., Slotine, J. J., & Pavone, M. (2017). Robust online motion
+    10.1016/J.PROCIR.2016.02.334
+                                                                                                        planning via contraction theory and convex optimization. Proceedings - IEEE
+Guiochet, J., Powell, D., Baudin, É., & Blanquart, J.-P. (2008). Online Safety Monitoring
+                                                                                                        International Conference on Robotics and Automation. https://doi.org/10.1109/
+    using Safety Modes. 6th IARP-IEEE/RAS-EURON Joint Workshop on Technical
+                                                                                                        ICRA.2017.7989693
+    Challenges for Dependable Robots in Human Environments.
+                                                                                                   Sun, J., Tang, J., & Lao, S. (2017). Collision Avoidance for Cooperative UAVs with
+Gupta, K., & Najjaran, H. (2022). Exploiting Abstract Symmetries in Reinforcement
+                                                                                                        Optimized Artificial Potential Field Algorithm. IEEE Access, 5, 18382–18390.
+    Learning for Complex Environments. Proceedings - IEEE International Conference on
+                                                                                                        https://doi.org/10.1109/ACCESS.2017.2746752
+    Robotics and Automation, 3631–3637. https://doi.org/10.1109/
+                                                                                                   Sun, W., Zou, Y., Zhang, X., Guo, N., Zhang, B., & Du, G. (2022). High robustness energy
+    ICRA46639.2022.9811652
+                                                                                                        management strategy of hybrid electric vehicle based on improved soft actor-critic
+Heinzmann, J., & Zelinsky, A. (2003). Quantitative Safety Guarantees for Physical
+                                                                                                        deep reinforcement learning. Energy, 258(July), 124806. https://doi.org/10.1016/j.
+    Human-Robot Interaction. The International Journal of Robotics Research, 22(7–8),
+                                                                                                        energy.2022.124806
+    2003. https://doi.org/10.1177/02783649030227004
+
+
+                                                                                               8
+C. Zhu et al.                                                                                                                       Expert Systems With Applications 238 (2024) 121946
+
+Sutton, R. S. (1990). Integrated Architectures for Learning, Planning, and Reacting Based       Weitschat, R., & Aschemann, H. (2018). Safe and Efficient Human-Robot Collaboration
+    on Approximating Dynamic Programming. Machine Learning Proceedings, 1990,                       Part II: Optimal Generalized Human-in-the-Loop Real-Time Motion Generation. IEEE
+    216–224. https://doi.org/10.1016/B978-1-55860-141-3.50030-4                                     Robotics and Automation Letters, 3(4), 3781–3788. https://doi.org/10.1109/
+Tamizi, M. G., Yaghoubi, M., & Najjaran, H. (2023). A review of recent trend in motion              LRA.2018.2856531
+    planning of industrial robots. International Journal of Intelligent Robotics and            Yan, N., Huang, S., & Kong, C. (2021). Reinforcement Learning-Based Autonomous
+    Applications, 0123456789. https://doi.org/10.1007/s41315-023-00274-2                            Navigation and Obstacle Avoidance for USVs under Partially Observable Conditions.
+Wang, L., Gao, R., Váncza, J., Krüger, J., Wang, X. V., Makris, S., & Chryssolouris, G.            Mathematical Problems in Engineering, 2021. https://doi.org/10.1155/2021/5519033
+    (2019). Symbiotic human-robot collaborative assembly. CIRP Annals, 68(2),                   Yu, T., & Chang, Q. (2022). User-guided motion planning with reinforcement learning for
+    701–726. https://doi.org/10.1016/j.cirp.2019.05.002                                             human-robot collaboration in smart manufacturing. Expert Systems with Applications,
+Wang, S., Gao, R., Han, R., Chen, S., Li, C., & Hao, Q. (2022). Adaptive Environment                118291.
+    Modeling Based Reinforcement Learning for Collision Avoidance in Complex Scenes.            Zhang, R., Lv, Q., Li, J., Bao, J., Liu, T., & Liu, S. (2022). A reinforcement learning
+    IEEE International Conference on Intelligent Robots and Systems, 2022-Octob,                    method for human-robot collaboration in assembly tasks. Robotics and Computer-
+    9011–9018. https://doi.org/10.1109/IROS47612.2022.9982107.                                      Integrated Manufacturing, 73(2999), 102227. https://doi.org/10.1016/j.
+                                                                                                    rcim.2021.102227
+
+
+
+
+                                                                                            9
+

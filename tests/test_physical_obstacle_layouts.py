@@ -32,18 +32,31 @@ def test_single_obb_config_uses_physical_layouts_and_literature_size_range():
     }
 
 
-def test_single_obb_config_matches_horizontal_s0_base_contract():
+def test_single_obb_matches_new_s0_except_explicit_s1_motion_headroom():
     s1 = load_config(CONFIG)
     s0 = load_config(
         ROOT / "configs/experiments/"
-        "paper_s0_cb31_10deg_horizon120_delta3_horizontal_tool_smooth5m.yaml"
+        "paper_s0_cb31_10deg_kp3_h100_from_old_base3m.yaml"
     )
     for key in (
         "control_dt", "horizon", "joint_delta_limit_rad",
-        "qdot_observation_scale", "fixed_orientation_goal",
-        "joint_motion_controller",
+        "fixed_orientation_goal",
     ):
         assert s1["thesis"][key] == s0["thesis"][key]
+    assert s1["thesis"]["horizon"] == 100
+    motion = s1['thesis']['joint_motion_controller']
+    s0_motion = s0['thesis']['joint_motion_controller']
+    acceleration_key = 'joint_acceleration_limits_rad_s2'
+    changed_keys = {acceleration_key, 'joint_velocity_limits_rad_s'}
+    assert {k: v for k, v in motion.items() if k not in changed_keys} == {
+        k: v for k, v in s0_motion.items() if k not in changed_keys
+    }
+    np.testing.assert_allclose(np.rad2deg(s0_motion[acceleration_key]), 20)
+    assert motion['position_gain_s_inv'] == 3
+    assert motion['trajectory_smoothing']['enabled'] is True
+    np.testing.assert_allclose(np.rad2deg(motion['joint_velocity_limits_rad_s']), 30)
+    np.testing.assert_allclose(np.rad2deg(motion[acceleration_key]), 130)
+    assert np.isclose(s1['thesis']['residual_joint_delta_limit_rad'],np.deg2rad(6))
 
 
 def test_obb_vertical_extent_supports_arbitrary_attitude():

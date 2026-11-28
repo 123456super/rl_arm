@@ -22,11 +22,12 @@ import torch
 from rl_risk_sac.algorithms.thesis_ppo import PPONumericalError, ThesisPPOAgent
 from rl_risk_sac.envs.parallel_thesis_env import ParallelThesisEnvPool
 from rl_risk_sac.tasks.reference_reaching import (
-    BASE_CLEARANCE_DELTA_FEATURE_DIM,
     composition_saturation_penalty,
     residual_action_penalty,
 )
 from rl_risk_sac.utils.config import load_config
+from rl_risk_sac.utils.frozen_base import add_frozen_base_arguments, apply_frozen_base
+from rl_risk_sac.utils.hard_scene_sampling import HardSceneRehearsal
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -48,6 +49,36 @@ def fixed_discount_factors(rewards: np.ndarray, gamma: float) -> np.ndarray:
     if not np.isfinite(discount) or not 0.0 < discount <= 1.0:
         raise ValueError("PPO gamma must be finite and in (0, 1]")
     return np.full(rewards.shape, discount, dtype=np.float32)
+
+
+def policy_sampling_fraction(episodes: int, budget: int, horizon: int, *, minimum: float = 0.0) -> float:
+    """An explicit continuation floor preserves mature Gaussian sampling.
+
+    Zero reproduces the existing budget-based rule. A floor of one retains
+    the completed checkpoint's single-sample exploration without resetting std.
+    """
+    if not np.isfinite(minimum) or not 0.0 <= minimum <= 1.0:
+        raise ValueError('resume_episode_fraction_min must be in [0, 1]')
+    return max(minimum, episodes / max(1.0, budget / float(horizon)))
+
+
+def apply_resume_learning_rate_overrides(
+    agent: ThesisPPOAgent, *, actor_lr: float | None, critic_lr: float | None,
+) -> None:
+    """Explicit CLI LRs override loaded optimizer LRs, not saved weights/std.
+
+    With no overrides, historical continuation remains anchored to the exact
+    checkpoint rates. New-objective fine tuning can deliberately choose new
+    anchors without silently losing its requested LRs during optimizer load.
+    """
+    for optimizer, value in (
+        (agent.actor_optimizer, actor_lr), (agent.value_optimizer, critic_lr),
+    ):
+        if value is not None:
+            if not np.isfinite(value) or value <= 0.0:
+                raise ValueError("resume learning-rate overrides must be finite and positive")
+            for group in optimizer.param_groups:
+                group["lr"] = float(value)
 
 
 def capture_random_state(pool: ParallelThesisEnvPool) -> dict:
@@ -96,6 +127,8 @@ def episode_stats(info):
     )
     return {
         "return": 0.0, "length": 0, "collision": False,
+        "sampling_source": str(info.get("sampling_source", "random")),
+        "scene_seed": info.get("scene_seed"),
         "obstacle_count": int(info.get("obstacle_count", 0)),
         "dynamic_obstacle_count": int(info.get("dynamic_obstacle_count", 0)),
         "static_obstacle_count": int(info.get("static_obstacle_count", 0)),
@@ -119,6 +152,13 @@ def episode_stats(info):
         "self_collision_penalty_sum": 0.0,
         "residual_penalty_sum": 0.0,
         "composition_penalty_sum": 0.0,
+        "clearance_progress_reward_sum": 0.0,
+        "clearance_guard_penalty_sum": 0.0,
+        "swept_d_min": float("inf"),
+        "process_envelope_minimum_m": None,
+        "endpoint_envelope_minimum_m": None,
+        "process_envelope_below_margin_duration_s": 0.0,
+        "process_envelope_violating_decisions": 0,
         "tcp_path_penalty_sum": 0.0,
         "tcp_path_length_m": 0.0,
         "joint_path_length_rad": 0.0,
@@ -144,6 +184,38 @@ def episode_stats(info):
         "joint_position_clip_fraction_sum": 0.0,
         "joint_position_clip_max_rad": 0.0,
     }
+
+
+def episode_csv_fields() -> tuple[str, ...]:
+    """Explicit episode-log schema; keep DictWriter's strict extra-key check."""
+    return (
+        "episode", "step", "run_step", "scene", "sampling_source", "scene_seed", "obstacle_count",
+        "dynamic_obstacle_count", "static_obstacle_count", "obstacle_layout",
+        "grounded_obstacle_count", "suspended_obstacle_count",
+        "path_relevant_obstacle_count", "primary_obstacle_route_shape",
+        "selected_avoidance_route", "return", "length", "success", "collision",
+        "obstacle_collision", "self_collision", "environment_collision",
+        "terminal_collision", "timeout", "joint_limit", "termination_reason",
+        "best_position_m", "best_orientation_rad", "best_reference_error",
+        "final_position_m", "final_orientation_rad", "final_reference_error",
+        "max_hold", "action_abs_mean", "action_abs_max", "dense_reward_sum",
+        "terminal_reward_sum", "self_collision_penalty_sum", "residual_penalty_sum",
+        "composition_penalty_sum", "clearance_progress_reward_sum",
+        "clearance_guard_penalty_sum", "swept_d_min",
+        "process_envelope_minimum_m", "endpoint_envelope_minimum_m",
+        "process_envelope_below_margin_duration_s", "process_envelope_violating_decisions",
+        "tcp_path_penalty_sum", "tcp_path_length_m", "joint_path_length_rad",
+        "direct_tcp_distance_m", "tcp_path_efficiency_ratio", "route_lateral_min_m",
+        "route_lateral_max_m", "route_vertical_deviation_min_m",
+        "route_vertical_deviation_max_m", "joint_limit_violation_max_rad",
+        "joint_speed_peak_rad_s", "joint_acceleration_peak_rad_s2",
+        "joint_jerk_peak_rad_s3", "commanded_joint_jerk_peak_rad_s3",
+        "joint_jerk_rms_rad_s3", "commanded_joint_jerk_rms_rad_s3",
+        "tcp_linear_speed_peak_m_s", "tcp_angular_speed_peak_rad_s",
+        "joint_velocity_limiter_fraction", "joint_acceleration_limiter_fraction",
+        "tcp_velocity_limiter_fraction", "joint_position_clip_fraction",
+        "joint_position_clip_max_rad",
+    )
 
 
 def stage_scene(stage: str, config: dict) -> str:
@@ -190,6 +262,9 @@ class BasePathSceneValidator:
         self.safety_margin_m = float(settings.get("safety_margin_m", 0.01))
         self.max_attempts = int(settings.get("max_attempts", 128))
         self.horizon = int(config["thesis"]["horizon"])
+        self.sampling_max_attempts = int(config["train"].get("scene_reset_max_attempts", 16))
+        if self.sampling_max_attempts < 1:
+            raise ValueError("train.scene_reset_max_attempts must be positive")
         if not np.isfinite(self.safety_margin_m) or self.safety_margin_m < 0.0:
             raise ValueError("Base scene-validation margin must be non-negative")
         if self.max_attempts < 1:
@@ -200,27 +275,60 @@ class BasePathSceneValidator:
         self.accepted_collision = 0
         self.accepted_clearance = 0
         self.rejected = 0
+        self.sampling_retries = 0
 
     def reset_many(self, requests: dict[int, dict]) -> dict:
-        if not self.enabled:
-            return self.pool.reset_many(requests)
-        pending = dict(requests)
+        pending = {index: dict(contract) for index, contract in requests.items()}
         attempts = {index: 0 for index in requests}
+        sampling_attempts = {index: 0 for index in requests}
         required_path: set[int] = set()
         accepted: dict[int, tuple[np.ndarray, dict]] = {}
         while pending:
             candidate_seeds = {
                 index: int(np.random.randint(0, 2**31 - 1))
                 for index in pending
-            }
-            candidate_reset = self.pool.reset_many(
-                pending, seeds=candidate_seeds
-            )
+            } if self.enabled else None
+            if hasattr(self.pool, "try_reset_many"):
+                reset_results = self.pool.try_reset_many(pending, seeds=candidate_seeds)
+            else:  # Minimal test adapters without worker sampling failures.
+                values = (self.pool.reset_many(pending) if candidate_seeds is None
+                          else self.pool.reset_many(pending, seeds=candidate_seeds))
+                reset_results = {i: (True, obs, info, "") for i, (obs, info) in values.items()}
+            candidate_reset = {}
+            sampling_failed: set[int] = set()
+            for index, (ok, observation, info, error) in reset_results.items():
+                if ok:
+                    candidate_reset[index] = (observation, info)
+                    continue
+                self.sampling_retries += 1
+                sampling_attempts[index] += 1
+                retry_contract = info["sampling_retry_contract"]
+                pending[index] = {**pending[index], **retry_contract}
+                if sampling_attempts[index] >= self.sampling_max_attempts:
+                    raise RuntimeError(
+                        f"scene sampling failed for worker {index} after "
+                        f"{sampling_attempts[index]} reset attempts; "
+                        f"contract={pending[index]}; last_error={error}"
+                    )
+                print(f"Scene sampling retry: worker={index} "
+                      f"attempt={sampling_attempts[index]}/{self.sampling_max_attempts} "
+                      f"contract={retry_contract}; {error}", flush=True)
+                sampling_failed.add(index)
             active: dict[int, np.ndarray] = {}
             path_seeds: dict[int, int] = {}
             path_requests: dict[int, dict] = {}
             layout_retries: set[int] = set()
             for index, (observation, info) in candidate_reset.items():
+                if not self.enabled:
+                    accepted[index] = (observation, info)
+                    continue
+                # Save the exact original contract for deterministic replay.
+                # A forced spec skips layout RNG draws, so it must be used
+                # only with a NEW seed after a rejection, never for replay.
+                replay_contract = dict(pending[index])
+                if "obstacle_sampling_spec" in info:
+                    pending[index] = {**pending[index],
+                                      "obstacle_sampling_spec": info["obstacle_sampling_spec"]}
                 if int(info.get("path_relevant_obstacle_count", 0)) <= 0:
                     if index in required_path:
                         attempts[index] += 1
@@ -233,7 +341,7 @@ class BasePathSceneValidator:
                 attempts[index] += 1
                 active[index] = observation
                 path_seeds[index] = candidate_seeds[index]
-                path_requests[index] = pending[index]
+                path_requests[index] = replay_contract
 
             accepted_path: dict[int, str] = {}
             if active:
@@ -246,7 +354,10 @@ class BasePathSceneValidator:
                     [active[index] for index in indices]
                 ).astype(np.float32)
                 actions = self.agent.predict_base_actions(observations)
-                results = self.pool.step_many({
+                validation_step = getattr(
+                    self.pool, "step_base_validation_many", self.pool.step_many,
+                )
+                results = validation_step({
                     index: actions[offset]
                     for offset, index in enumerate(indices)
                 })
@@ -274,7 +385,11 @@ class BasePathSceneValidator:
 
             accepted_indices = tuple(accepted_path)
             if accepted_indices:
-                exact_resets = self.pool.reset_many(
+                # Real workers can restore the complete static reset state
+                # instead of sampling the same accepted scene a second time.
+                # Dynamic scenes and minimal adapters retain exact-seed reset.
+                replay_reset = getattr(self.pool, "replay_reset_many", self.pool.reset_many)
+                exact_resets = replay_reset(
                     {index: path_requests[index] for index in accepted_indices},
                     seeds={index: path_seeds[index] for index in accepted_indices},
                 )
@@ -291,7 +406,7 @@ class BasePathSceneValidator:
             ) | layout_retries
             self.rejected += len(rejected_indices)
             next_pending: dict[int, dict] = {}
-            for index in rejected_indices:
+            for index in rejected_indices | sampling_failed:
                 if attempts[index] >= self.max_attempts:
                     raise RuntimeError(
                         "failed to sample a Base-challenging path scene for "
@@ -308,6 +423,7 @@ class BasePathSceneValidator:
             "base_validation_accepted_collision": self.accepted_collision,
             "base_validation_accepted_clearance": self.accepted_clearance,
             "base_validation_rejected": self.rejected,
+            "scene_sampling_reset_retries": self.sampling_retries,
             "base_validation_acceptance_rate": (
                 (self.accepted_collision + self.accepted_clearance)
                 / max(1, self.candidates)
@@ -320,6 +436,7 @@ def main() -> None:
     parser.add_argument("--config", default="configs/experiments/paper_full.yaml")
     parser.add_argument("--stage", choices=("s0", "s1", "s2"))
     parser.add_argument("--steps", type=int)
+    add_frozen_base_arguments(parser, include_checkpoint=False)
     parser.add_argument("--num-envs", type=int, default=None)
     # Controlled PPO collects 4096 transitions per update. With the default
     # sixteen parallel environments this is 256 decisions per environment.
@@ -426,6 +543,9 @@ def main() -> None:
     if args.resume:
         resume_payload = torch.load(args.resume, map_location=agent.device, weights_only=False)
         agent.load_state_dict(resume_payload["agent"] if "agent" in resume_payload else resume_payload)
+        apply_resume_learning_rate_overrides(
+            agent, actor_lr=args.actor_lr, critic_lr=args.critic_lr
+        )
         resumed_actor_lr, resumed_critic_lr = agent.configure_continuation_schedule()
         if args.initial_global_step is not None:
             initial_global_step = args.initial_global_step
@@ -446,17 +566,8 @@ def main() -> None:
         agent.initialize_from_stage_checkpoint(
             initialization_state, action_std=args.initial_action_std
         )
-    if args.base_actor_checkpoint:
-        base_actor_payload = torch.load(
-            args.base_actor_checkpoint,
-            map_location=agent.device,
-            weights_only=False,
-        )
-        base_actor_state = (
-            base_actor_payload["agent"]
-            if "agent" in base_actor_payload else base_actor_payload
-        )
-        agent.replace_base_actor_from_s0_checkpoint(base_actor_state)
+    active_base = apply_frozen_base(agent, checkpoint=args.base_actor_checkpoint,
+                                   use_checkpoint_base=args.use_checkpoint_base)
     if initial_global_step < 0:
         parser.error("initial global step must be non-negative")
     global_target_steps = initial_global_step + args.steps
@@ -468,6 +579,7 @@ def main() -> None:
         rollout_length=args.rollout_length,
         initialization_checkpoint=args.initialize_from_stage_checkpoint,
         base_actor_checkpoint=args.base_actor_checkpoint,
+        active_base=active_base,
     )
     output.mkdir(parents=True, exist_ok=False)
     (output / "checkpoints").mkdir()
@@ -507,9 +619,20 @@ def main() -> None:
             "d_min",
             "external_d_min",
             "external_mesh_d_min",
+            "swept_d_min",
+            "swept_clearance_queries",
+            "near_clearance_source",
+            "endpoint_envelope_minimum_m",
+            "process_envelope_minimum_m",
+            "process_envelope_below_margin_duration_s",
             "c_proximity",
             "c_proximity_ungated",
+            "reference_obstacle_penalty",
             "clearance_gate_mean",
+            "reference_clearance_progress_reward",
+            "clearance_improvement_potential",
+            "clearance_degradation_potential",
+            "reference_clearance_guard_penalty",
             "goal_error_norm",
             "obstacle_count",
             "obstacle_layout",
@@ -536,7 +659,9 @@ def main() -> None:
             "route_vertical_deviation_max_m", "selected_avoidance_route",
         ),
     )
-    scene_validator = BasePathSceneValidator(pool, agent, config)
+    scene_validator = HardSceneRehearsal(
+        pool, BasePathSceneValidator(pool, agent, config), config
+    )
     if resume_payload is not None and "random_state" in resume_payload:
         restore_random_state(resume_payload["random_state"], pool)
     elif resume_payload is not None:
@@ -553,9 +678,19 @@ def main() -> None:
     update = int(resume_payload.get("update", 0)) if resume_payload else 0
     recent = deque(maxlen=100)
     if resume_payload:
-        recent.extend(resume_payload.get("recent_episodes", []))
+        previous_reward = resume_payload.get("config", {}).get("thesis", {}).get("reward", {})
+        current_reward = config["thesis"]["reward"]
+        previous_sampling = resume_payload.get("config", {}).get("train", {}).get("hard_scene_rehearsal", {})
+        current_sampling = config["train"].get("hard_scene_rehearsal", {})
+        if previous_reward == current_reward and previous_sampling == current_sampling:
+            recent.extend(resume_payload.get("recent_episodes", []))
+        else:
+            print(
+                "Reward or sampling settings changed; clearing old rolling episode statistics "
+                "so return100 contains only the current experiment.", flush=True,
+            )
     episodes_csv = (output / "episodes.csv").open("w", newline="", encoding="utf-8")
-    fields = ["episode", "step", "run_step", "scene", "obstacle_count", "dynamic_obstacle_count", "static_obstacle_count", "obstacle_layout", "grounded_obstacle_count", "suspended_obstacle_count", "path_relevant_obstacle_count", "primary_obstacle_route_shape", "selected_avoidance_route", "return", "length", "success", "collision", "obstacle_collision", "self_collision", "environment_collision", "terminal_collision", "timeout", "joint_limit", "termination_reason", "best_position_m", "best_orientation_rad", "best_reference_error", "final_position_m", "final_orientation_rad", "final_reference_error", "max_hold", "action_abs_mean", "action_abs_max", "dense_reward_sum", "terminal_reward_sum", "self_collision_penalty_sum", "residual_penalty_sum", "composition_penalty_sum", "tcp_path_penalty_sum", "tcp_path_length_m", "joint_path_length_rad", "direct_tcp_distance_m", "tcp_path_efficiency_ratio", "route_lateral_min_m", "route_lateral_max_m", "route_vertical_deviation_min_m", "route_vertical_deviation_max_m", "joint_limit_violation_max_rad", "joint_speed_peak_rad_s", "joint_acceleration_peak_rad_s2", "joint_jerk_peak_rad_s3", "commanded_joint_jerk_peak_rad_s3", "joint_jerk_rms_rad_s3", "commanded_joint_jerk_rms_rad_s3", "tcp_linear_speed_peak_m_s", "tcp_angular_speed_peak_rad_s", "joint_velocity_limiter_fraction", "joint_acceleration_limiter_fraction", "tcp_velocity_limiter_fraction", "joint_position_clip_fraction", "joint_position_clip_max_rad"]
+    fields = episode_csv_fields()
     writer = csv.DictWriter(episodes_csv, fieldnames=fields)
     writer.writeheader()
     updates_file = (output / "updates.jsonl").open("w", encoding="utf-8")
@@ -563,6 +698,11 @@ def main() -> None:
     rollout = {}
     kl_stop = None if agent.target_kl is None else 1.5 * agent.target_kl
     print(f"PPO mode=reference_ppo epochs={agent.epochs} "
+          f"network={type(agent).__name__} observation={agent.environment_obs_dim} actor_input={agent.actor[0].in_features} "
+          f"goal_reward_scale={config['thesis']['reward'].get('reference_goal_reward_scale', 1.0)} "
+          f"residual_input={agent.residual_actor[0].in_features if args.stage != 's0' else None} "
+          f"critic_input={agent.value[0].in_features} base_prediction={getattr(agent, 'base_clearance_prediction_dim', 0)} "
+          f"residual_limit_deg={None if getattr(agent, 'residual_action_limit', None) is None else np.rad2deg(agent.residual_action_limit)} "
           f"normalize_advantage={agent.normalize_advantage} advantage_clip={agent.advantage_clip} "
           f"max_grad_norm={agent.max_grad_norm} "
           f"target_kl={agent.target_kl} kl_stop={kl_stop} "
@@ -571,6 +711,13 @@ def main() -> None:
           f"continuation_lr_anchor=("
           f"{agent._continuation_actor_lr_start if agent.continuation_schedule_active else None},"
           f"{agent._continuation_critic_lr_start if agent.continuation_schedule_active else None})", flush=True)
+    motion = config["thesis"]["joint_motion_controller"]
+    print(f"Controller enabled={motion['enabled']} "
+          f"frequency_hz={motion['real_control_frequency_hz']} "
+          f"position_gain={motion['position_gain_s_inv']} "
+          f"velocity_deg_s={np.rad2deg(motion['joint_velocity_limits_rad_s']).tolist()} "
+          f"acceleration_deg_s2={np.rad2deg(motion['joint_acceleration_limits_rad_s2']).tolist()} "
+          f"smoothing={motion['trajectory_smoothing']['enabled']}", flush=True)
 
     def save_checkpoint():
         agent.validate_training_state()
@@ -595,52 +742,31 @@ def main() -> None:
         for i, (value, info) in reset.items():
             obs[i] = value
             stats[i] = episode_stats(info)
+        policy_obs = agent.prepare_observations(obs, pool)
         while completed_steps < args.steps:
             rollout_started = time.perf_counter()
             T = min(args.rollout_length, max(1, (args.steps - completed_steps + args.num_envs - 1) // args.num_envs))
-            rollout = {k: [] for k in ("obs", "actions", "std_scale", "logp", "values", "rewards", "residual_penalties", "composition_penalties", "clearance_gate_means", "proximity_costs", "ungated_proximity_costs", "residual_safety_context", "dones", "terminated", "next_obs")}
+            rollout = {k: [] for k in ("obs", "actions", "executed_actions", "std_scale", "logp", "values", "rewards", "residual_penalties", "composition_penalties", "clearance_progress_rewards", "clearance_guard_penalties", "clearance_gate_means", "proximity_costs", "ungated_proximity_costs", "dones", "terminated", "next_obs")}
             for _ in range(T):
-                episode_fraction = episodes / max(1.0, args.steps / float(config["thesis"]["horizon"]))
-                base_actions = agent.predict_base_actions(obs)
-                if hasattr(pool, "residual_safety_context_many"):
-                    context_results = pool.residual_safety_context_many({
-                        i: base_actions[i] for i in range(args.num_envs)
-                    })
-                    residual_safety_context = np.stack([
-                        context_results[i] for i in range(args.num_envs)
-                    ]).astype(np.float32)
-                else:  # Minimal test doubles and obstacle-free legacy pools.
-                    residual_safety_context = np.zeros(
-                        (
-                            args.num_envs,
-                            BASE_CLEARANCE_DELTA_FEATURE_DIM,
-                        ),
-                        dtype=np.float32,
-                    )
+                episode_fraction = policy_sampling_fraction(
+                    episodes, args.steps, config['thesis']['horizon'],
+                    minimum=(float(config['train'].get('resume_episode_fraction_min', 0.0))
+                             if args.resume else 0.0),
+                )
                 actions, logp, values, policy_info = agent.act(
-                    obs,
+                    policy_obs,
                     episode_fraction=episode_fraction,
-                    residual_safety_context=residual_safety_context,
                 )
                 step_actions = {
                     i: actions[i] for i in range(args.num_envs)
                 }
-                if getattr(
-                    pool, "supports_base_clearance_step_context", False
-                ):
-                    result = pool.step_many(
-                        step_actions,
-                        base_clearance_changes={
-                            i: residual_safety_context[i]
-                            for i in range(args.num_envs)
-                        },
-                    )
-                else:  # Minimal test doubles and archived pool adapters.
-                    result = pool.step_many(step_actions)
+                result = pool.step_many(step_actions)
                 next_obs = np.empty_like(obs); raw_next_obs = np.empty_like(obs)
                 rewards = np.zeros(args.num_envs); dones = np.zeros(args.num_envs, dtype=np.float32)
                 residual_penalties = np.zeros(args.num_envs, dtype=np.float32)
                 composition_penalties = np.zeros(args.num_envs, dtype=np.float32)
+                clearance_progress_rewards = np.zeros(args.num_envs, dtype=np.float32)
+                clearance_guard_penalties = np.zeros(args.num_envs, dtype=np.float32)
                 clearance_gate_means = np.zeros(args.num_envs, dtype=np.float32)
                 proximity_costs = np.zeros(args.num_envs, dtype=np.float32)
                 ungated_proximity_costs = np.zeros(args.num_envs, dtype=np.float32)
@@ -685,10 +811,18 @@ def main() -> None:
                     reward -= composition_penalty
                     residual_penalties[i] = residual_penalty
                     composition_penalties[i] = composition_penalty
+                    clearance_progress_rewards[i] = float(
+                        info.get("reference_clearance_progress_reward", 0.0)
+                    )
+                    clearance_guard_penalties[i] = float(
+                        info.get("reference_clearance_guard_penalty", 0.0)
+                    )
                     clearance_gate_means[i] = float(
                         info.get("clearance_gate_mean", 0.0)
                     )
-                    proximity_costs[i] = float(info.get("c_proximity", 0.0))
+                    proximity_costs[i] = float(
+                        info.get("reference_obstacle_penalty", 0.0)
+                    )
                     ungated_proximity_costs[i] = float(
                         info.get("c_proximity_ungated", 0.0)
                     )
@@ -729,6 +863,31 @@ def main() -> None:
                     stat["self_collision_penalty_sum"] += self_penalty
                     stat["residual_penalty_sum"] += residual_penalty
                     stat["composition_penalty_sum"] += composition_penalty
+                    stat["clearance_progress_reward_sum"] += float(
+                        clearance_progress_rewards[i]
+                    )
+                    stat["clearance_guard_penalty_sum"] += float(
+                        clearance_guard_penalties[i]
+                    )
+                    stat["swept_d_min"] = min(
+                        stat["swept_d_min"],
+                        float(info.get("swept_d_min", np.inf)),
+                    )
+                    for key in ("process_envelope_minimum_m", "endpoint_envelope_minimum_m"):
+                        value = info.get(key)
+                        if value is not None:
+                            stat[key] = (
+                                float(value) if stat[key] is None
+                                else min(stat[key], float(value))
+                            )
+                    duration = float(info.get("process_envelope_below_margin_duration_s", 0.0))
+                    stat["process_envelope_below_margin_duration_s"] += duration
+                    process_gap = info.get("process_envelope_minimum_m")
+                    stat["process_envelope_violating_decisions"] += int(
+                        process_gap is not None and process_gap < config["thesis"]["reward"][
+                            "reference_clearance_guard_distance_m"
+                        ]
+                    )
                     stat["tcp_path_penalty_sum"] += float(
                         info.get("reference_tcp_path_penalty", 0.0)
                     )
@@ -807,22 +966,33 @@ def main() -> None:
                         writer.writerow(row); recent.append(row)
                         scenes[i] = stage_scene(args.stage, config)
                         reset_requests[i] = make_contract(args.stage, scenes[i], config)
+                # Query endpoint features before resetting any worker. Terminal
+                # bootstrap observations must never use the next episode's
+                # controller/filter state. Reuse these features next step.
+                raw_next_policy_obs = agent.prepare_observations(raw_next_obs, pool)
+                next_policy_obs = raw_next_policy_obs.copy()
                 if reset_requests:
                     reset_results = scene_validator.reset_many(reset_requests)
                     for i, (reset_observation, reset_info) in reset_results.items():
                         next_obs[i] = reset_observation
                         stats[i] = episode_stats(reset_info)
-                rollout["obs"].append(obs.copy()); rollout["actions"].append(policy_info["raw_actions"]); rollout["std_scale"].append(policy_info["std_scale"]); rollout["logp"].append(logp); rollout["values"].append(values); rollout["rewards"].append(rewards); rollout["residual_penalties"].append(residual_penalties); rollout["composition_penalties"].append(composition_penalties); rollout["clearance_gate_means"].append(clearance_gate_means); rollout["proximity_costs"].append(proximity_costs); rollout["ungated_proximity_costs"].append(ungated_proximity_costs); rollout["residual_safety_context"].append(residual_safety_context.copy()); rollout["dones"].append(dones); rollout["terminated"].append(terminated_flags); rollout["next_obs"].append(raw_next_obs.copy())
+                    reset_indices = tuple(reset_results)
+                    next_policy_obs[list(reset_indices)] = agent.prepare_observations(
+                        next_obs[list(reset_indices)], pool, worker_indices=reset_indices,
+                    )
+                rollout["obs"].append(policy_obs.copy()); rollout["actions"].append(policy_info["raw_actions"]); rollout["std_scale"].append(policy_info["std_scale"]); rollout["logp"].append(logp); rollout["values"].append(values); rollout["rewards"].append(rewards); rollout["residual_penalties"].append(residual_penalties); rollout["composition_penalties"].append(composition_penalties); rollout["clearance_progress_rewards"].append(clearance_progress_rewards); rollout["clearance_guard_penalties"].append(clearance_guard_penalties); rollout["clearance_gate_means"].append(clearance_gate_means); rollout["proximity_costs"].append(proximity_costs); rollout["ungated_proximity_costs"].append(ungated_proximity_costs); rollout["dones"].append(dones); rollout["terminated"].append(terminated_flags); rollout["next_obs"].append(raw_next_policy_obs.copy())
+                rollout["executed_actions"].append(actions.copy())
+                policy_obs = next_policy_obs
                 obs = next_obs; completed_steps += args.num_envs
                 if completed_steps >= args.steps: break
             rollout_seconds = time.perf_counter() - rollout_started
             next_obs_rollout = np.asarray(rollout["next_obs"], dtype=np.float32)
-            next_values_rollout = agent.predict_values(next_obs_rollout.reshape(-1, obs_dim))
+            next_values_rollout = agent.predict_values(next_obs_rollout.reshape(-1, agent.obs_dim))
             next_values_rollout = next_values_rollout.reshape(len(next_obs_rollout), args.num_envs)
             rewards = np.asarray(rollout["rewards"], dtype=np.float32); values = np.asarray(rollout["values"], dtype=np.float32); dones = np.asarray(rollout["dones"], dtype=np.float32); terminated = np.asarray(rollout["terminated"], dtype=np.float32)
             gammas = fixed_discount_factors(rewards, agent.gamma)
             adv, value_targets = compute_gae(rewards, values, next_values_rollout, terminated, dones, gammas, agent.gae_lambda)
-            batch = {"obs": np.asarray(rollout["obs"], dtype=np.float32).reshape(-1, obs_dim), "actions": np.asarray(rollout["actions"], dtype=np.float32).reshape(-1, action_dim), "std_scale": np.asarray(rollout["std_scale"], dtype=np.float32).reshape(-1, 1), "logp": np.asarray(rollout["logp"], dtype=np.float32).reshape(-1), "residual_safety_context": np.asarray(rollout["residual_safety_context"], dtype=np.float32).reshape(-1, BASE_CLEARANCE_DELTA_FEATURE_DIM), "advantages": adv.reshape(-1), "returns": value_targets.reshape(-1)}
+            batch = {"obs": np.asarray(rollout["obs"], dtype=np.float32).reshape(-1, agent.obs_dim), "actions": np.asarray(rollout["actions"], dtype=np.float32).reshape(-1, action_dim), "std_scale": np.asarray(rollout["std_scale"], dtype=np.float32).reshape(-1, 1), "logp": np.asarray(rollout["logp"], dtype=np.float32).reshape(-1), "advantages": adv.reshape(-1), "returns": value_targets.reshape(-1)}
             # The reference implementation applies its linear schedule after
             # an update.  Scheduling this update from the rollout's starting
             # step is equivalent and preserves the full initial learning rate.
@@ -849,15 +1019,50 @@ def main() -> None:
                       "run_step": completed_steps, "update": update, "episodes": episodes,
                       "mean_return_last100": mean("return"), "success_rate_last100": mean("success"), "collision_rate_last100": mean("collision"),
                       "obstacle_collision_rate_last100": mean("obstacle_collision"),
+                      "mean_swept_d_min_last100": mean("swept_d_min"),
                       "self_collision_rate_last100": mean("self_collision"),
                       "environment_collision_rate_last100": mean("environment_collision"),
-                      "mean_length_last100": mean("length"), "mean_reward": float(rewards.mean()), "mean_residual_penalty": float(np.mean(rollout["residual_penalties"])), "mean_composition_penalty": float(np.mean(rollout["composition_penalties"])), "mean_clearance_gate": float(np.mean(rollout["clearance_gate_means"])), "mean_proximity_cost": float(np.mean(rollout["proximity_costs"])), "mean_ungated_proximity_cost": float(np.mean(rollout["ungated_proximity_costs"])), "gamma_mean": float(gammas.mean()), "action_abs_mean": float(np.mean(np.abs(batch["actions"]))), "action_abs_max": float(np.max(np.abs(batch["actions"]))), **metrics}
+                      "mean_length_last100": mean("length"), "mean_reward": float(rewards.mean()), "mean_residual_penalty": float(np.mean(rollout["residual_penalties"])), "mean_composition_penalty": float(np.mean(rollout["composition_penalties"])), "mean_clearance_progress_reward": float(np.mean(rollout["clearance_progress_rewards"])), "mean_clearance_guard_penalty": float(np.mean(rollout["clearance_guard_penalties"])), "mean_clearance_gate": float(np.mean(rollout["clearance_gate_means"])), "mean_proximity_cost": float(np.mean(rollout["proximity_costs"])), "mean_ungated_proximity_cost": float(np.mean(rollout["ungated_proximity_costs"])), "gamma_mean": float(gammas.mean()), "action_abs_mean": float(np.mean(np.abs(batch["actions"]))), "action_abs_max": float(np.max(np.abs(batch["actions"]))), **metrics}
             record.update(
+                # With bounded Residuals PPO stores pre-squash latent samples;
+                # the public action metrics must describe environment commands.
+                action_abs_mean=float(np.mean(np.abs(rollout["executed_actions"]))),
+                action_abs_max=float(np.max(np.abs(rollout["executed_actions"]))),
+                latent_action_abs_max=float(np.max(np.abs(batch["actions"]))),
                 rollout_seconds=float(rollout_seconds),
                 update_seconds=float(update_seconds),
                 training_steps_per_second=float(len(batch["obs"]) / training_seconds),
+                mean_near_penalty=(
+                    record["mean_proximity_cost"] + record["mean_clearance_guard_penalty"]
+                ),
+                proximity_mode=str(config["thesis"]["reward"].get(
+                    "reference_proximity_mode", "legacy_base_gated"
+                )),
             )
             record.update(scene_validator.metrics())
+            process_samples = [
+                episode for episode in recent
+                if episode.get("process_envelope_minimum_m") is not None
+            ]
+            record.update(
+                near_clearance_source=(
+                    "envelope_process_minimum"
+                    if config["thesis"]["reward"].get("reference_clearance_process_minimum", False)
+                    else "historical"
+                ),
+                mean_process_envelope_minimum_last100=(
+                    float(np.mean([e["process_envelope_minimum_m"] for e in process_samples]))
+                    if process_samples else None
+                ),
+                process_margin_violation_rate_last100=(
+                    float(np.mean([e["process_envelope_violating_decisions"] > 0 for e in process_samples]))
+                    if process_samples else None
+                ),
+                mean_process_margin_violation_duration_last100=(
+                    float(np.mean([e["process_envelope_below_margin_duration_s"] for e in process_samples]))
+                    if process_samples else None
+                ),
+            )
             updates_file.write(json.dumps(record, allow_nan=False) + "\n"); updates_file.flush(); episodes_csv.flush()
             if metrics["actor_update_rejected"]:
                 rejection_directory = output / "diagnostics"
@@ -881,7 +1086,15 @@ def main() -> None:
                     encoding="utf-8",
                 )
             if update % args.log_interval == 0:
-                print(f"step={record['step']}/{global_target_steps} run_step={completed_steps}/{args.steps} update={update} episodes={episodes} return100={record['mean_return_last100']} success100={record['success_rate_last100']} len100={record['mean_length_last100']} reward={record['mean_reward']:.3f} residual_penalty={record['mean_residual_penalty']:.4f} composition_penalty={record['mean_composition_penalty']:.4f} clearance_gate={record['mean_clearance_gate']:.3f} proximity={record['mean_proximity_cost']:.3f}/{record['mean_ungated_proximity_cost']:.3f} actor={metrics['actor_loss']:.4f} critic={metrics['critic_loss']:.4f} entropy={metrics['entropy']:.3f} std={metrics['action_std_mean']:.3f} std_ema={metrics['actor_std_ema']:.3f} residual_on={metrics['residual_enabled_fraction']:.3f} residual=({metrics['residual_action_abs_mean']:.4f},{metrics['residual_action_abs_max']:.4f}) action=({record['action_abs_mean']:.4f},{record['action_abs_max']:.4f}) kl={metrics['approx_kl']:.4f} kl_max={metrics['max_approx_kl']:.4f} kl_reject={int(metrics['actor_update_rejected'])} actor_steps={metrics['optimizer_steps']}/{metrics['actor_optimizer_attempts']} critic_steps={metrics['critic_optimizer_steps']} lr=({metrics['actor_lr']:.3g},{metrics['critic_lr']:.3g}) clip={metrics['clip_fraction']:.3f} adv_clip={metrics['advantage_clip_fraction']:.3f} grad=({metrics['actor_grad_norm']:.2f},{metrics['critic_grad_norm']:.2f}) time=({record['rollout_seconds']:.2f},{record['update_seconds']:.2f}) steps/s={record['training_steps_per_second']:.1f}", flush=True)
+                swept_text = (
+                    "n/a" if record["mean_swept_d_min_last100"] is None
+                    else f"{1000.0 * record['mean_swept_d_min_last100']:.1f}mm"
+                )
+                process_text = (
+                    "n/a" if record["mean_process_envelope_minimum_last100"] is None
+                    else f"{1000.0 * record['mean_process_envelope_minimum_last100']:.1f}mm"
+                )
+                print(f"step={record['step']}/{global_target_steps} run_step={completed_steps}/{args.steps} update={update} episodes={episodes} return100={record['mean_return_last100']} success100={record['success_rate_last100']} len100={record['mean_length_last100']} reward={record['mean_reward']:.3f} swept_min100={swept_text} envelope_process_min100={process_text} proximity_mode={record['proximity_mode']} near_penalty={record['mean_near_penalty']:.4f} clearance_progress={record['mean_clearance_progress_reward']:.4f} clearance_guard={record['mean_clearance_guard_penalty']:.4f} residual_penalty={record['mean_residual_penalty']:.4f} composition_penalty={record['mean_composition_penalty']:.4f} clearance_gate={record['mean_clearance_gate']:.3f} proximity_cost/raw={record['mean_proximity_cost']:.3f}/{record['mean_ungated_proximity_cost']:.3f} actor={metrics['actor_loss']:.4f} critic={metrics['critic_loss']:.4f} entropy={metrics['entropy']:.3f} std={metrics['action_std_mean']:.3f} std_ema={metrics['actor_std_ema']:.3f} residual_on={metrics['residual_enabled_fraction']:.3f} residual=({metrics['residual_action_abs_mean']:.4f},{metrics['residual_action_abs_max']:.4f}) action=({record['action_abs_mean']:.4f},{record['action_abs_max']:.4f}) kl={metrics['approx_kl']:.4f} kl_max={metrics['max_approx_kl']:.4f} kl_reject={int(metrics['actor_update_rejected'])} actor_steps={metrics['optimizer_steps']}/{metrics['actor_optimizer_attempts']} critic_steps={metrics['critic_optimizer_steps']} lr=({metrics['actor_lr']:.3g},{metrics['critic_lr']:.3g}) clip={metrics['clip_fraction']:.3f} adv_clip={metrics['advantage_clip_fraction']:.3f} grad=({metrics['actor_grad_norm']:.2f},{metrics['critic_grad_norm']:.2f}) time=({record['rollout_seconds']:.2f},{record['update_seconds']:.2f}) steps/s={record['training_steps_per_second']:.1f}", flush=True)
             if metrics["kl_early_stopped"]:
                 if metrics["actor_rejection_reason"] == "target_kl":
                     rejection_detail = (

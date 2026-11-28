@@ -1,0 +1,363 @@
+{
+  "config": "experiment A, one static obstacle, CPU geometry, frozen policy",
+  "measured_steps": 50,
+  "mean_env_step_s": 0.0970820137206465,
+  "mean_base_inference_plus_single_env_prediction_s": 0.005864211921580136,
+  "mean_actor_batch16_inference_s": 0.005876327701844275,
+  "reset_seconds": [
+    0.03080019203480333,
+    0.06688904704060405
+  ],
+  "median_base_inference_plus_single_env_prediction_s": 0.002910547540523112,
+  "median_actor_batch16_inference_s": 0.0028863074840046465,
+  "nested_timers": {
+    "envelope_poses": {
+      "calls": 4950,
+      "inclusive_s": 0.4211752745322883,
+      "exclusive_s": 0.4211752745322883
+    },
+    "shape_pose_conversion": {
+      "calls": 39200,
+      "inclusive_s": 2.1918390205828473,
+      "exclusive_s": 2.1918390205828473
+    },
+    "convex_query_total": {
+      "calls": 4900,
+      "inclusive_s": 2.8450025162892416,
+      "exclusive_s": 0.6531634957063943
+    },
+    "plane_distances": {
+      "calls": 4900,
+      "inclusive_s": 0.16456721909344196,
+      "exclusive_s": 0.16029919311404228
+    },
+    "envelope_distance_total": {
+      "calls": 4850,
+      "inclusive_s": 3.589721429045312,
+      "exclusive_s": 0.1797408270649612
+    },
+    "servo_controller": {
+      "calls": 2500,
+      "inclusive_s": 0.16737195616587996,
+      "exclusive_s": 0.16737195616587996
+    },
+    "obstacle_update": {
+      "calls": 4800,
+      "inclusive_s": 0.01799944369122386,
+      "exclusive_s": 0.01799944369122386
+    },
+    "physics_integration": {
+      "calls": 4800,
+      "inclusive_s": 0.30356790334917605,
+      "exclusive_s": 0.30356790334917605
+    },
+    "mesh_diagnostics": {
+      "calls": 4800,
+      "inclusive_s": 0.22694061615038663,
+      "exclusive_s": 0.22694061615038663
+    },
+    "real_contact_check": {
+      "calls": 4800,
+      "inclusive_s": 0.03077335876878351,
+      "exclusive_s": 0.03077335876878351
+    },
+    "endpoint_observation": {
+      "calls": 50,
+      "inclusive_s": 0.09915748436469585,
+      "exclusive_s": 0.08266110240947455
+    }
+  },
+  "cprofile_top_own_time": [
+    {
+      "file": "/home/c211/anaconda3/envs/rl/lib/python3.13/site-packages/numpy/_core/numeric.py",
+      "line": 1563,
+      "function": "cross",
+      "calls": 8879,
+      "own_s": 0.17228416000000002,
+      "cumulative_s": 0.503969142
+    },
+    {
+      "file": "~",
+      "line": 0,
+      "function": "<built-in method pybullet.getClosestPoints>",
+      "calls": 14865,
+      "own_s": 0.14913721400000002,
+      "cumulative_s": 0.14913721400000002
+    },
+    {
+      "file": "/home/c211/jxf/new/123/src/rl_risk_sac/robots/ur5_envelopes.py",
+      "line": 20,
+      "function": "segment_quaternion",
+      "calls": 11520,
+      "own_s": 0.126989116,
+      "cumulative_s": 0.946169923
+    },
+    {
+      "file": "/home/c211/anaconda3/envs/rl/lib/python3.13/site-packages/numpy/_core/numeric.py",
+      "line": 1427,
+      "function": "normalize_axis_tuple",
+      "calls": 53274,
+      "own_s": 0.10719909000000001,
+      "cumulative_s": 0.169833004
+    },
+    {
+      "file": "/home/c211/jxf/new/123/src/rl_risk_sac/robots/ur5_envelopes.py",
+      "line": 190,
+      "function": "states",
+      "calls": 1485,
+      "own_s": 0.10223489000000001,
+      "cumulative_s": 0.15151160400000002
+    },
+    {
+      "file": "/home/c211/anaconda3/envs/rl/lib/python3.13/site-packages/numpy/lib/_index_tricks_impl.py",
+      "line": 343,
+      "function": "__getitem__",
+      "calls": 8639,
+      "own_s": 0.090059658,
+      "cumulative_s": 0.124842167
+    },
+    {
+      "file": "~",
+      "line": 0,
+      "function": "<built-in method pybullet.stepSimulation>",
+      "calls": 1440,
+      "own_s": 0.089116782,
+      "cumulative_s": 0.089116782
+    },
+    {
+      "file": "~",
+      "line": 0,
+      "function": "<built-in method numpy.asarray>",
+      "calls": 170022,
+      "own_s": 0.088779543,
+      "cumulative_s": 0.088779543
+    },
+    {
+      "file": "/home/c211/anaconda3/envs/rl/lib/python3.13/site-packages/numpy/linalg/_linalg.py",
+      "line": 2598,
+      "function": "norm",
+      "calls": 37769,
+      "own_s": 0.08681905200000001,
+      "cumulative_s": 0.18943273600000002
+    },
+    {
+      "file": "/home/c211/anaconda3/envs/rl/lib/python3.13/site-packages/numpy/_core/numeric.py",
+      "line": 1489,
+      "function": "moveaxis",
+      "calls": 26637,
+      "own_s": 0.076942218,
+      "cumulative_s": 0.285918705
+    },
+    {
+      "file": "/home/c211/jxf/new/123/src/rl_risk_sac/robots/ur5_envelopes.py",
+      "line": 135,
+      "function": "closest_points",
+      "calls": 1470,
+      "own_s": 0.07479911900000001,
+      "cumulative_s": 1.430332863
+    },
+    {
+      "file": "/home/c211/jxf/new/123/tmp/diagnostics/profile_experiment_a.py",
+      "line": 32,
+      "function": "measured",
+      "calls": 22725,
+      "own_s": 0.071814215,
+      "cumulative_s": 1.989638935
+    },
+    {
+      "file": "/home/c211/jxf/new/123/src/rl_risk_sac/envs/thesis_homotopy_env_reduced_observation.py",
+      "line": 1226,
+      "function": "step",
+      "calls": 15,
+      "own_s": 0.069287211,
+      "cumulative_s": 2.259562829
+    },
+    {
+      "file": "/home/c211/jxf/new/123/src/rl_risk_sac/robots/ur5_envelopes.py",
+      "line": 92,
+      "function": "_envelope_geometry",
+      "calls": 11760,
+      "own_s": 0.063431603,
+      "cumulative_s": 1.151612514
+    },
+    {
+      "file": "~",
+      "line": 0,
+      "function": "<method 'dot' of 'numpy.ndarray' objects>",
+      "calls": 37739,
+      "own_s": 0.057702962000000003,
+      "cumulative_s": 0.057702962000000003
+    },
+    {
+      "file": "/home/c211/jxf/new/123/src/rl_risk_sac/robots/ur5_envelopes.py",
+      "line": 48,
+      "function": "length",
+      "calls": 14520,
+      "own_s": 0.035760529,
+      "cumulative_s": 0.109903253
+    },
+    {
+      "file": "/home/c211/anaconda3/envs/rl/lib/python3.13/site-packages/numpy/_core/_methods.py",
+      "line": 96,
+      "function": "_clip",
+      "calls": 12690,
+      "own_s": 0.033773460000000005,
+      "cumulative_s": 0.033773460000000005
+    },
+    {
+      "file": "~",
+      "line": 0,
+      "function": "<built-in method pybullet.getLinkState>",
+      "calls": 7590,
+      "own_s": 0.031406106,
+      "cumulative_s": 0.031406106
+    },
+    {
+      "file": "/home/c211/jxf/new/123/src/rl_risk_sac/robots/ur5_envelopes.py",
+      "line": 44,
+      "function": "center",
+      "calls": 11520,
+      "own_s": 0.031311183,
+      "cumulative_s": 0.031311183
+    },
+    {
+      "file": "~",
+      "line": 0,
+      "function": "<method 'reduce' of 'numpy.ufunc' objects>",
+      "calls": 18105,
+      "own_s": 0.029830757000000003,
+      "cumulative_s": 0.029830757000000003
+    },
+    {
+      "file": "/home/c211/jxf/new/123/src/rl_risk_sac/envs/thesis_homotopy_env_reduced_observation.py",
+      "line": 1113,
+      "function": "_distance_only_safety_clearances",
+      "calls": 1455,
+      "own_s": 0.027675985,
+      "cumulative_s": 1.7415719660000002
+    },
+    {
+      "file": "/home/c211/jxf/new/123/src/rl_risk_sac/robots/ur5_envelopes.py",
+      "line": 31,
+      "function": "<genexpr>",
+      "calls": 43195,
+      "own_s": 0.027503959,
+      "cumulative_s": 0.027503959
+    },
+    {
+      "file": "~",
+      "line": 0,
+      "function": "<built-in method builtins.len>",
+      "calls": 195130,
+      "own_s": 0.024466423,
+      "cumulative_s": 0.024466423
+    },
+    {
+      "file": "~",
+      "line": 0,
+      "function": "<method 'astype' of 'numpy.ndarray' objects>",
+      "calls": 24688,
+      "own_s": 0.02379258,
+      "cumulative_s": 0.02379258
+    },
+    {
+      "file": "/home/c211/jxf/new/123/src/rl_risk_sac/envs/thesis_homotopy_env_reduced_observation.py",
+      "line": 2546,
+      "function": "_mesh_link_clearances",
+      "calls": 1440,
+      "own_s": 0.022202995,
+      "cumulative_s": 0.08255905000000001
+    },
+    {
+      "file": "/home/c211/anaconda3/envs/rl/lib/python3.13/site-packages/numpy/_core/numeric.py",
+      "line": 1476,
+      "function": "<genexpr>",
+      "calls": 106548,
+      "own_s": 0.021170355000000002,
+      "cumulative_s": 0.030672844
+    },
+    {
+      "file": "~",
+      "line": 0,
+      "function": "<built-in method builtins.isinstance>",
+      "calls": 107448,
+      "own_s": 0.020869167,
+      "cumulative_s": 0.020869167
+    },
+    {
+      "file": "/home/c211/anaconda3/envs/rl/lib/python3.13/site-packages/numpy/_core/fromnumeric.py",
+      "line": 66,
+      "function": "_wrapreduction",
+      "calls": 13395,
+      "own_s": 0.020401679000000002,
+      "cumulative_s": 0.045511556
+    },
+    {
+      "file": "/home/c211/jxf/new/123/src/rl_risk_sac/robots/ur5_envelopes.py",
+      "line": 52,
+      "function": "lowest_z",
+      "calls": 10290,
+      "own_s": 0.019875472,
+      "cumulative_s": 0.063223599
+    },
+    {
+      "file": "~",
+      "line": 0,
+      "function": "<method 'ravel' of 'numpy.ndarray' objects>",
+      "calls": 37739,
+      "own_s": 0.018801321000000003,
+      "cumulative_s": 0.018801321000000003
+    },
+    {
+      "file": "/home/c211/jxf/new/123/src/rl_risk_sac/envs/joint_motion_controller.py",
+      "line": 166,
+      "function": "command",
+      "calls": 750,
+      "own_s": 0.018517706000000002,
+      "cumulative_s": 0.068471839
+    },
+    {
+      "file": "~",
+      "line": 0,
+      "function": "<method 'append' of 'list' objects>",
+      "calls": 86171,
+      "own_s": 0.017714608,
+      "cumulative_s": 0.017714608
+    },
+    {
+      "file": "/home/c211/jxf/new/123/src/rl_risk_sac/envs/joint_motion_controller.py",
+      "line": 112,
+      "function": "_target_velocity",
+      "calls": 765,
+      "own_s": 0.016901486,
+      "cumulative_s": 0.024836987
+    },
+    {
+      "file": "/home/c211/anaconda3/envs/rl/lib/python3.13/site-packages/numpy/_core/fromnumeric.py",
+      "line": 2245,
+      "function": "clip",
+      "calls": 12690,
+      "own_s": 0.016747488,
+      "cumulative_s": 0.08588628100000001
+    },
+    {
+      "file": "~",
+      "line": 0,
+      "function": "<built-in method numpy.lib.array_utils.normalize_axis_index>",
+      "calls": 81606,
+      "own_s": 0.015703308000000003,
+      "cumulative_s": 0.015703308000000003
+    }
+  ],
+  "isolated_prototype_timings": {
+    "current": {
+      "mean_step_s": 0.09680035228375346,
+      "median_step_s": 0.09180500893853605
+    },
+    "distance_only_prototype": {
+      "mean_step_s": 0.059032246074639264,
+      "median_step_s": 0.05856993398629129
+    }
+  },
+  "prototype_equal_observations_rewards_physics_and_process_minimum": true
+}

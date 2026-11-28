@@ -1,0 +1,7 @@
+# Matched extra-training control: same checkpoint/budget/LR schedule, original resets.
+includes:
+  - paper_s1_margin30_process_hard_rehearsal_probe.yaml
+
+train:
+  hard_scene_rehearsal:
+    enabled: false

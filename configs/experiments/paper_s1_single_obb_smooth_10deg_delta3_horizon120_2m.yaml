@@ -1,5 +1,10 @@
-# Complete S1 single-obstacle experiment matched to the smoothed 10 deg/s,
-# 3-degree-increment S0 control contract. One cuboid is represented by the
+# S1 single-obstacle experiment: 100 decisions / 40 s, Base +/-3 deg,
+# Residual +/-6 deg, 30 deg/s, 130 deg/s^2, position gain 3/s.
+# Keep the historical filename for existing command/include compatibility.
+# At policy boundaries the summed +/-9 deg requests at most 27 deg/s;
+# the current Butterworth/quintic blend needs at most about 120 deg/s^2
+# from zero controller history. Limits retain headroom without flattening actions.
+# One cuboid is represented by the
 # compact OBB clearance-direction feature used by later obstacle-count stages.
 # Full side lengths are sampled independently in [0.10, 0.30] m; configured
 # values below are half extents.
@@ -12,9 +17,10 @@ thesis:
   blocking_obstacle_mode: true
   control_dt: 0.4
   obstacle_geometry_check_interval_substeps: 96
-  horizon: 120
+  horizon: 100  # 40 seconds at control_dt=0.4 s
   joint_delta_limit_rad: 0.05235987755982989  # 3 degrees
-  qdot_observation_scale: 0.17453292519943295  # 10 deg/s
+  residual_joint_delta_limit_rad: 0.10471975511965978  # 6 degrees per joint
+  qdot_observation_scale: 0.5235987755982988  # 30 deg/s; match controller limit
   scene_sample_max_attempts: 64
 
   fixed_orientation_goal:
@@ -31,10 +37,10 @@ thesis:
     robot_generation: ur5_cb3_1
     real_control_frequency_hz: 125.0
     joint_velocity_limits_rad_s:
-      [0.17453292519943295, 0.17453292519943295, 0.17453292519943295, 0.17453292519943295, 0.17453292519943295, 0.17453292519943295]
+      [0.5235987755982988, 0.5235987755982988, 0.5235987755982988, 0.5235987755982988, 0.5235987755982988, 0.5235987755982988]  # 30 deg/s
     joint_acceleration_limits_rad_s2:
-      [0.3490658503988659, 0.3490658503988659, 0.3490658503988659, 0.3490658503988659, 0.3490658503988659, 0.3490658503988659]
-    position_gain_s_inv: 4.0
+      [2.2689280275926285, 2.2689280275926285, 2.2689280275926285, 2.2689280275926285, 2.2689280275926285, 2.2689280275926285]  # 130 deg/s^2
+    position_gain_s_inv: 3.0
     position_tolerance_rad: 0.0005
     trajectory_smoothing:
       enabled: true
@@ -54,15 +60,19 @@ thesis:
     suspended_random: 0.10
 
   observation:
+    base_clearance_prediction: true
     obstacle_set:
       max_obstacles: 8
       embedding_dim: 32
       output_dim: 32
-      # Six ordered link clearances plus nearest-point direction; do not expose
+      # Eight ordered envelope clearances plus nearest-point direction; do not expose
       # route labels or explicit shape parameters to the policy.
       feature_mode: clearance_direction
+      # Residual MLP: q6 + pose-error6 + set32 + Base-action6 + Base-delta8 = 58.
+      # No joint-clearance gradients; Base predictions never gate the reward.
 
   obstacle_surface_clearance_min_m: 0.10
+  obstacle_endpoint_clearance_min_m: 0.05
 
   path_scene_base_validation:
     enabled: true
@@ -70,13 +80,29 @@ thesis:
     max_attempts: 128
 
   reward:
+    # One persistent cost for the worst valid envelope/obstacle pair. These
+    # distances share the policy observation geometry; Base predictions never
+    # gate this reward. Physical substep collisions remain penalized separately.
+    # New mode preserves archived dual-zone checkpoint reward semantics.
+    # At/above 30 mm: zero near cost. Below 30 mm: entry cost 20 plus
+    # linear/quadratic growth, reaching 148 at contact without saturation.
+    # Keep the 80 mm/power-4 calibration only for the unchanged inner slope:
+    # power * entry_weight / (0.08 - 0.03) = 1600 points/m; no outer penalty.
+    # Endpoint envelope geometry remains in use; process-minimum reward is pending.
+    reference_proximity_mode: clearance_margin_envelope
+    reference_clearance_margin_only: true
+    reference_obstacle_threshold_m: 0.08
+    reference_obstacle_clearance_weight: 20.0
+    reference_obstacle_clearance_power: 4.0
+    reference_clearance_guard_distance_m: 0.03
+    reference_clearance_guard_weight: 80.0
     reference_obstacle_collision_entry_penalty: 100.0
     reference_obstacle_collision_penalty: 20.0
     reference_self_collision_penalty: 10.0
     reference_environment_collision_entry_penalty: 100.0
     reference_environment_collision_penalty: 20.0
     reference_residual_penalty_weight: 0.0
-    reference_composition_saturation_weight: 2.0
+    reference_composition_saturation_weight: 0.0
 
 train:
   total_steps: 2000000

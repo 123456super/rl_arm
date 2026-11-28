@@ -9,6 +9,7 @@ import numpy as np
 import yaml
 
 from rl_risk_sac.utils.runtime_config import RuntimeConfig
+from rl_risk_sac.utils.hard_scene_sampling import validate_hard_scene_rehearsal
 
 
 def load_config(path: str | Path) -> dict[str, Any]:
@@ -69,7 +70,7 @@ def validate_config(config: dict[str, Any]) -> None:
         ("thesis",), ("ppo",), ("train",),
         ("robot", "urdf"), ("robot", "base_position"),
         ("robot", "joint_names"), ("robot", "tool_link_name"),
-        ("robot", "reset", "default_joint_positions"), ("robot", "capsules"),
+        ("robot", "reset", "default_joint_positions"), ("robot", "envelopes"),
         ("thesis", "physics_dt"), ("thesis", "control_dt"),
         ("thesis", "horizon"), ("thesis", "action_mode"),
         ("thesis", "joint_position_lower_limits_rad"),
@@ -119,13 +120,34 @@ def validate_config(config: dict[str, Any]) -> None:
         ("train", "stage_transfer_action_std"),
         ("train", "output_dir"),
     )
+    residual_limit = config["thesis"].get("residual_joint_delta_limit_rad")
+    if residual_limit is not None:
+        if isinstance(residual_limit, bool):
+            raise ValueError("thesis.residual_joint_delta_limit_rad must be null or positive")
+        _positive(residual_limit, "thesis.residual_joint_delta_limit_rad")
     runtime = RuntimeConfig.from_mapping(config)
     if len(runtime.robot.joint_names) != len(runtime.robot.reset.default_joint_positions):
         raise ValueError("robot reset positions must match robot joint count")
-    if not runtime.robot.capsules:
-        raise ValueError("robot.capsules must not be empty")
-    for capsule in runtime.robot.capsules:
-        _positive(capsule.radius, f"robot capsule {capsule.name} radius")
+    if "capsules" in config["robot"]:
+        raise ValueError("robot.capsules has been removed; use the eight calibrated envelopes")
+    if tuple(e.name for e in runtime.robot.envelopes) != tuple(map(str, range(1, 9))):
+        raise ValueError("robot.envelopes must be ordered and named 1 through 8")
+    for envelope in runtime.robot.envelopes:
+        if not isinstance(envelope.plane_clearance_enabled, bool):
+            raise ValueError("envelope plane_clearance_enabled must be a boolean")
+        _positive(envelope.radius, f"envelope {envelope.name} radius")
+        if envelope.shape not in {"sphere", "capsule", "cylinder"}:
+            raise ValueError(f"unknown envelope shape {envelope.shape!r}")
+        start, end = np.asarray(envelope.start), np.asarray(envelope.end)
+        if not np.isfinite(start).all() or not np.isfinite(end).all():
+            raise ValueError("envelope endpoints must be finite")
+        if envelope.shape == "sphere":
+            if not np.array_equal(start, end):
+                raise ValueError("sphere envelope endpoints must coincide")
+        elif np.linalg.norm(end - start) <= 1e-9:
+            raise ValueError("cylinder/capsule envelope must have positive length")
+        if not all(np.isfinite(x) and 0 <= x <= 1 for x in envelope.color):
+            raise ValueError("envelope colors must be finite RGB values in [0, 1]")
     selection = runtime.device_selection
     _positive(selection.min_free_memory_gb, "device_selection.min_free_memory_gb", allow_zero=True)
     _positive(selection.memory_weight, "device_selection.memory_weight", allow_zero=True)
@@ -134,6 +156,12 @@ def validate_config(config: dict[str, Any]) -> None:
         raise ValueError("device selection weights cannot both be zero")
 
     thesis = config["thesis"]
+    s0_scaling = thesis["s0_observation_scaling"]
+    if set(s0_scaling) != {"position_error_scale_m"}:
+        raise KeyError("S0 observation scaling accepts only position_error_scale_m")
+    _positive(s0_scaling["position_error_scale_m"], "thesis.s0_observation_scaling.position_error_scale_m")
+    if not isinstance(thesis["observation"].get("base_clearance_prediction", False), bool):
+        raise ValueError("thesis.observation.base_clearance_prediction must be a boolean")
     physical_mixture = thesis["physical_obstacle_mixture"]
     required_physical_fields = {
         "challenging_episode_probability", "grounded_probability",
@@ -177,6 +205,48 @@ def validate_config(config: dict[str, Any]) -> None:
         allow_zero=True,
     )
     reward = thesis["reward"]
+    _positive(
+        reward.get("reference_goal_reward_scale", 1.0),
+        "thesis.reward.reference_goal_reward_scale",
+    )
+    proximity_mode = str(reward.get("reference_proximity_mode", "legacy_base_gated"))
+    if proximity_mode not in {"legacy_base_gated", "dual_zone_envelope", "clearance_margin_envelope"}:
+        raise ValueError("unknown reference proximity mode")
+    margin_only = reward.get("reference_clearance_margin_only", False)
+    if not isinstance(margin_only, bool):
+        raise ValueError("reference_clearance_margin_only must be a boolean")
+    if margin_only and proximity_mode != "clearance_margin_envelope":
+        raise ValueError("margin-only penalty requires clearance_margin_envelope mode")
+    process_minimum = reward.get("reference_clearance_process_minimum", False)
+    if not isinstance(process_minimum, bool):
+        raise ValueError("reference_clearance_process_minimum must be a boolean")
+    if process_minimum and (
+        proximity_mode != "clearance_margin_envelope" or thesis["simple_reaching_mode"]
+    ):
+        raise ValueError("process envelope penalty requires a non-S0 clearance-margin environment")
+    if proximity_mode in {"dual_zone_envelope", "clearance_margin_envelope"}:
+        warning_distance = _positive(
+            reward["reference_obstacle_threshold_m"],
+            "thesis.reward.reference_obstacle_threshold_m",
+        )
+        guard_distance = _positive(
+            reward["reference_clearance_guard_distance_m"],
+            "thesis.reward.reference_clearance_guard_distance_m",
+        )
+        if guard_distance >= warning_distance:
+            raise ValueError("dual-zone distances must satisfy 0 < guard < warning")
+        power = _positive(reward["reference_obstacle_clearance_power"],
+                          "thesis.reward.reference_obstacle_clearance_power")
+        if proximity_mode == "dual_zone_envelope" and power != 2.0:
+            raise ValueError("dual-zone proximity requires clearance power 2")
+        if proximity_mode == "clearance_margin_envelope" and power <= 1.0:
+            raise ValueError("clearance-margin proximity requires power greater than one")
+        for key in ("reference_obstacle_clearance_weight", "reference_clearance_guard_weight"):
+            _positive(reward[key], f"thesis.reward.{key}", allow_zero=True)
+        if any(float(reward.get(key, 0.0)) != 0.0 for key in (
+            "reference_clearance_improvement_weight", "reference_clearance_degradation_weight",
+        )):
+            raise ValueError("dual-zone proximity replaces clearance-progress shaping")
     _positive(
         reward.get("reference_tcp_path_length_weight", 0.0),
         "thesis.reward.reference_tcp_path_length_weight",
@@ -274,9 +344,9 @@ def validate_config(config: dict[str, Any]) -> None:
         motion["joint_velocity_limits_rad_s"], dtype=np.float64
     )
     if bounded_motion_enabled and np.any(
-        joint_velocity_limits > np.deg2rad(20.0) + 1.0e-9
+        joint_velocity_limits > np.deg2rad(30.0) + 1.0e-9
     ):
-        raise ValueError("UR5 training joint speed must not exceed 20 deg/s")
+        raise ValueError("UR5 training joint speed must not exceed 30 deg/s")
     for field in (
         "position_gain_s_inv", "position_tolerance_rad",
     ):
@@ -353,7 +423,13 @@ def validate_config(config: dict[str, Any]) -> None:
             raise ValueError(f"invalid probabilities in thesis.scene_mixture.{stage}")
     if int(thesis["scene_sample_max_attempts"]) < 1:
         raise ValueError("thesis.scene_sample_max_attempts must be positive")
+    if int(thesis.get("obstacle_shape_sample_max_attempts", 8)) < 1:
+        raise ValueError("thesis.obstacle_shape_sample_max_attempts must be positive")
     max_obstacles = int(thesis["observation"]["obstacle_set"]["max_obstacles"])
+    _positive(
+        thesis.get("obstacle_endpoint_clearance_min_m", 0.05),
+        "thesis.obstacle_endpoint_clearance_min_m",
+    )
     obstacle_set = thesis["observation"]["obstacle_set"]
     feature_mode = str(obstacle_set.get("feature_mode", "clearance_direction"))
     if feature_mode not in {"clearance_direction", "route_geometry"}:
@@ -384,6 +460,9 @@ def validate_config(config: dict[str, Any]) -> None:
         raise ValueError("ppo.hidden_dims must contain two positive widths")
 
     train = config["train"]
+    validate_hard_scene_rehearsal(config)
+    if int(train.get("scene_reset_max_attempts", 16)) < 1:
+        raise ValueError("train.scene_reset_max_attempts must be positive")
     for name in ("num_envs", "rollout_length", "save_interval", "update_log_interval"):
         if int(train[name]) < 1:
             raise ValueError(f"train.{name} must be positive")

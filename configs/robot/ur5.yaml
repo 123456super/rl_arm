@@ -1,16 +1,7 @@
-# UR5 机器人描述配置。
-# 该文件使用从 Universal Robots ROS2 Description 在 ROS2 环境中导出的离线 URDF。
-# URDF 和 meshes 必须保持当前相对目录结构：
-#   assets/robots/universal_robots/ur_models/ur5.urdf
-#   assets/robots/universal_robots/ur_models/meshes/ur5/...
+# UR5 configuration and the single authoritative eight-envelope geometry.
 robot:
-  # ROS2/xacro 导出的 UR5 URDF。相对路径以项目根目录为基准。
   urdf: assets/robots/universal_robots/ur_models/ur5.urdf
-  # 机器人基座位置，单位 m。
   base_position: [0.0, 0.0, 0.0]
-
-  # 参与控制的 6 个真实 UR 关节名称。
-  # 官方 URDF 中包含 base、flange、tool0 等固定关节，所以必须按名称解析，不手写 PyBullet id。
   joint_names:
     - shoulder_pan_joint
     - shoulder_lift_joint
@@ -18,34 +9,70 @@ robot:
     - wrist_1_joint
     - wrist_2_joint
     - wrist_3_joint
-
-  # 末端执行器 link 名称，用于计算目标位置误差。
-  # tool0 是 UR 官方描述中的 TCP 坐标系；如果后续挂载夹爪，应改成真实工具 TCP。
   tool_link_name: tool0
-
-  # 每个 episode reset 时的默认 6 关节角，单位 rad。
   reset:
     default_joint_positions: [0.0, -1.25, 1.35, -0.95, -1.1, 0.0]
 
-  # 连杆胶囊体近似参数，用于连杆级距离、TTC 和风险计算。
-  # parent_link_name/child_link_name 使用 URDF link 名称，代码会在 PyBullet 加载后自动解析成 link id。
-  # radius 是保守近似半径，并非厂家精确碰撞包络；正式实验前建议结合 PyBullet collision mesh 复核。
-  capsules:
-    - {name: shoulder, parent_link_name: base_link_inertia, child_link_name: shoulder_link, radius: 0.075, parent_offset: [0.0, 0.0, 0.0], child_offset: [0.0, 0.0, 0.0], allow_degenerate: false}
-    # Revolute-joint child frames mark the start of the corresponding physical
-    # link.  Each long capsule therefore runs from that link frame to the next
-    # joint's child frame.  The former mapping was shifted by one link and made
-    # upper_arm nearly zero-length in this URDF.
-    - {name: upper_arm, parent_link_name: upper_arm_link, child_link_name: forearm_link, radius: 0.07, parent_offset: [0.0, 0.0, 0.13585], child_offset: [0.0, 0.0, 0.13585], allow_degenerate: false}
-    - {name: forearm, parent_link_name: forearm_link, child_link_name: wrist_1_link, radius: 0.06, parent_offset: [0.0, 0.0, 0.0165], child_offset: [0.0, 0.0, -0.09265], allow_degenerate: false}
-    # wrist1/2 collision meshes are compact joint housings centred at their
-    # respective link frames; they do not fill the line segment to the next
-    # revolute-joint frame.  The previous long capsules created a large false
-    # occupied volume.  Offline STL calibration gives minimum enclosing radii
-    # 0.06511/0.06564 m, so 0.067 m retains 1.4--1.9 mm geometric margin.
-    - {name: wrist_1, parent_link_name: wrist_1_link, child_link_name: wrist_1_link, radius: 0.067, parent_offset: [0.0, 0.0, 0.0], child_offset: [0.0, 0.0, 0.0], allow_degenerate: true}
-    - {name: wrist_2, parent_link_name: wrist_2_link, child_link_name: wrist_2_link, radius: 0.067, parent_offset: [0.0, 0.0, 0.0], child_offset: [0.0, 0.0, 0.0], allow_degenerate: true}
-    # wrist_3_link、flange 和 tool0 的原点重合；这里有意使用零长度胶囊
-    # （即球）覆盖紧凑的末端腕部。0.055 m 大于碰撞 STL 顶点最大半径
-    # 约 0.0511 m，并保留少量网格裕量。
-    - {name: wrist_3, parent_link_name: wrist_3_link, child_link_name: tool0, radius: 0.055, parent_offset: [0.0, 0.0, 0.0], child_offset: [0.0, 0.0, 0.0], allow_degenerate: true}
+  # Metres, in the named URDF link frame. Numbering/colors match the accepted
+  # visualization. Training, evaluation and display all read these same specs.
+  # These are tuned safety proxies; physical contact still uses the URDF mesh.
+  envelopes:
+    - name: '1'
+      shape: cylinder
+      link_name: upper_arm_link
+      # This shoulder-axis cylinder has configuration-invariant plane height.
+      # Keep external-obstacle clearance, but exclude the mounting plane.
+      plane_clearance_enabled: false
+      start: [0.0, 0.0, 0.06685]
+      end: [0.0, 0.0, 0.20485]
+      radius: 0.069
+      color: [0.90, 0.12, 0.12]
+    - name: '2'
+      shape: capsule
+      link_name: upper_arm_link
+      start: [-0.105, 0.0, 0.13585]
+      end: [-0.325, 0.0, 0.13585]
+      radius: 0.060
+      color: [1.00, 0.50, 0.05]
+    - name: '3'
+      shape: sphere
+      link_name: upper_arm_link
+      start: [-0.415, 0.0, 0.13585]
+      end: [-0.415, 0.0, 0.13585]
+      radius: 0.089
+      color: [0.85, 0.73, 0.02]
+    - name: '4'
+      shape: sphere
+      link_name: forearm_link
+      start: [-0.002, 0.0, 0.036]
+      end: [-0.002, 0.0, 0.036]
+      radius: 0.070
+      color: [0.02, 0.75, 0.85]
+    - name: '5'
+      shape: cylinder
+      link_name: forearm_link
+      start: [-0.060, 0.0, 0.0165]
+      end: [-0.36225, 0.0, 0.0165]
+      radius: 0.045
+      color: [0.10, 0.70, 0.25]
+    - name: '6'
+      shape: cylinder
+      link_name: wrist_1_link
+      start: [0.0, 0.0, -0.1575006004]
+      end: [0.0, 0.0, -0.0384997240]
+      radius: 0.0410169155
+      color: [0.55, 0.20, 0.85]
+    - name: '7'
+      shape: cylinder
+      link_name: wrist_1_link
+      start: [0.0, -0.0494999472, 0.0]
+      end: [0.0, 0.0591761169, 0.0]
+      radius: 0.0410169155
+      color: [0.10, 0.30, 0.95]
+    - name: '8'
+      shape: cylinder
+      link_name: wrist_2_link
+      start: [0.0, -0.0591881123, 0.0]
+      end: [0.0, 0.0843250625, 0.0]
+      radius: 0.047
+      color: [0.95, 0.15, 0.65]

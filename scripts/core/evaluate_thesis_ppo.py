@@ -6,6 +6,7 @@ from __future__ import annotations
 import argparse
 import csv
 import json
+import os
 from copy import deepcopy
 from pathlib import Path
 from time import perf_counter
@@ -13,7 +14,7 @@ from time import perf_counter
 import numpy as np
 import torch
 
-from rl_risk_sac.algorithms.thesis_ppo import ThesisPPOAgent
+from rl_risk_sac.algorithms.thesis_ppo import ThesisPPOAgent, load_policy_for_evaluation
 from rl_risk_sac.envs.parallel_thesis_env import ParallelThesisEnvPool
 from rl_risk_sac.tasks.reference_reaching import (
     RESIDUAL_HANDOFF_CLEARANCE_BASE_M,
@@ -23,15 +24,82 @@ from rl_risk_sac.tasks.reference_reaching import (
     composition_saturation_penalty,
     residual_action_penalty,
     residual_handoff_authority,
+    base_predicted_effective_clearance,
+    base_predicted_envelope_clearances,
+    compose_bidirectional_action,
+    clearance_limited_residual_scale,
 )
 from rl_risk_sac.utils.config import deep_update, load_config
+from rl_risk_sac.utils.frozen_base import add_frozen_base_arguments
 
 
 ROOT = Path(__file__).resolve().parents[2]
 
 
+def load_evaluation_checkpoint(agent: ThesisPPOAgent, state: dict, **kwargs) -> str:
+    """Load the stage's explicit policy/input contract without silent migration."""
+    return load_policy_for_evaluation(agent, state, **kwargs)
+
+
 def episode_contract(scene: str) -> dict[str, object]:
     return {"scene": scene, "terminate_on_success": False}
+
+
+def failed_precision_cases(path: Path) -> list[dict[str, str]]:
+    """Select the same final-pose failures, not a new random goal sample."""
+    with path.open(newline="", encoding="utf-8") as stream:
+        rows = list(csv.DictReader(stream))
+    if not rows or len({int(row['seed']) for row in rows}) != len(rows):
+        raise ValueError("paired evaluation requires nonempty unique source seeds")
+    for row in rows:
+        errors = [float(row['final_position_m']), float(row['final_orientation_rad'])]
+        if not np.isfinite(errors).all() or min(errors) < 0:
+            raise ValueError("paired source pose errors must be finite and nonnegative")
+    failed = [row for row in rows if float(row['final_position_m']) > .005
+              or float(row['final_orientation_rad']) > .05]
+    if not failed or any(row['scene'] != 'static' for row in failed):
+        raise ValueError("paired failures require at least one static-scene pose failure")
+    return sorted(failed, key=lambda row: int(row['seed']))
+
+
+def reset_paired_base_cases(pool, requests: dict, seeds: dict,
+                            source_by_seed: dict) -> dict:
+    """Recover each original static goal, then remove obstacles without resampling it."""
+    original = pool.reset_many({i: episode_contract('static') for i in requests}, seeds=seeds)
+    forced = {}
+    goal_fields = ('goal_position', 'goal_quaternion', 'goal_joint_positions')
+    for worker, (_, info) in original.items():
+        source = source_by_seed[seeds[worker]]
+        for current, archived in (('goal_error_norm', 'initial_position_m'),
+                                  ('orientation_error_norm', 'initial_orientation_rad')):
+            if not np.isclose(float(info[current]), float(source[archived]), atol=1.e-6, rtol=0):
+                raise ValueError(f"source scene no longer reproduces seed {seeds[worker]}")
+        forced[worker] = {**requests[worker], **{
+            f'forced_{name}': np.asarray(info[name]).copy() for name in goal_fields}}
+    resets = pool.reset_many(forced, seeds=seeds)
+    for worker, (_, info) in resets.items():
+        if int(info['obstacle_count']) != 0:
+            raise RuntimeError("paired Base evaluation still contains external obstacles")
+        for name in goal_fields:
+            if not np.array_equal(info[name], original[worker][1][name]):
+                raise RuntimeError(f"paired reset changed {name}")
+    return resets
+
+
+def evaluation_cpu_ids(config: dict, num_envs: int, override: list[int] | None) -> list[int] | None:
+    """Choose worker affinity only; never modify saved physics/policy settings."""
+    if override is not None:
+        if len(override) != num_envs or len(set(override)) != num_envs:
+            raise ValueError('--cpu-ids must contain one distinct CPU per environment')
+        available = set(os.sched_getaffinity(0)) if hasattr(os, 'sched_getaffinity') else None
+        if any(cpu < 0 or (available is not None and cpu not in available) for cpu in override):
+            raise ValueError('--cpu-ids contains an unavailable CPU')
+        return list(override)
+    if config.get('train', {}).get('cpu_affinity', False):
+        configured = config['train'].get('cpu_ids')
+        if configured is not None and len(configured) >= num_envs:
+            return [int(value) for value in configured[:num_envs]]
+    return None
 
 
 def scene_schedule(
@@ -79,12 +147,20 @@ def new_stats(info: dict) -> dict[str, object]:
         "best_orientation_rad": float(info["orientation_error_norm"]),
         "best_reference_error": reference_error,
         "first_pose5_step": 0,
+        "first_base_handoff_step": 0,
+        "residual_reactivation_count": 0,
+        "_previous_residual_disabled": False,
         "position_at_best_reference_m": float(info["goal_error_norm"]),
         "orientation_at_best_reference_rad": float(info["orientation_error_norm"]),
         "action_abs_sum": 0.0,
         "action_abs_max": 0.0,
         "residual_penalty_sum": 0.0,
         "composition_penalty_sum": 0.0,
+        "swept_d_min": float("inf"),
+        "process_envelope_minimum_m": None,
+        "endpoint_envelope_minimum_m": None,
+        "process_envelope_violating_decisions": 0,
+        "process_envelope_below_margin_duration_s": 0.0,
         "executed_substeps_min": 10**9,
         "joint_speed_peak_rad_s": 0.0,
         "joint_acceleration_peak_rad_s2": 0.0,
@@ -181,9 +257,25 @@ def grouped_report(rows: list[dict[str, object]], key: str) -> dict[str, object]
     return result
 
 
+def bidirectional_parameters(args: argparse.Namespace) -> dict[str, float]:
+    """One set of explicit evaluation settings for execution and provenance."""
+    return dict(
+        base_full_m=args.bidirectional_base_full_m,
+        base_risk_m=args.bidirectional_base_risk_m,
+        base_min_weight=args.bidirectional_base_min_weight,
+        base_closing_full_m=args.bidirectional_base_closing_full_m,
+        residual_full_m=args.clearance_residual_full_m,
+        residual_limited_m=args.clearance_residual_limited_m,
+        residual_base_ratio=args.clearance_residual_base_ratio,
+        goal_start_m=args.clearance_residual_goal_start_m,
+        goal_full_m=args.clearance_residual_goal_full_m,
+    )
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--checkpoint", type=Path, required=True)
+    add_frozen_base_arguments(parser)
     parser.add_argument(
         "--config", type=Path,
         help=(
@@ -193,6 +285,8 @@ def main() -> None:
     )
     parser.add_argument("--episodes", type=int, default=1000)
     parser.add_argument("--num-envs", type=int, default=8)
+    parser.add_argument('--cpu-ids', type=int, nargs='+',
+                        help='Execution-only worker CPU affinity override, one CPU per environment.')
     parser.add_argument("--seed", type=int, default=41001)
     parser.add_argument("--stage", choices=("s0", "s1", "s2"))
     parser.add_argument(
@@ -200,13 +294,21 @@ def main() -> None:
         default="mixture",
     )
     parser.add_argument("--device")
+    parser.add_argument('--base-only', action='store_true',
+                        help='Execute only this checkpoint\'s frozen Base; never evaluate Residual.')
+    parser.add_argument('--paired-failures-from', type=Path,
+                        help='Select final 5mm/0.05rad failures from a static evaluation CSV, '
+                             'reconstruct their exact goals, and test Base without obstacles.')
     parser.add_argument(
         "--residual-handoff-mode",
-        choices=("full", "cutoff25", "smooth"),
-        default="cutoff25",
+        choices=("full", "cutoff25", "latched25", "smooth", "bidirectional", "bidirectional_latched"),
+        default="latched25",
         help=(
-            "Residual control rule: full authority, hard position cutoff, or "
-            "the smooth goal-distance plus whole-arm-clearance handoff."
+            "Residual control rule: full authority, reversible hard cutoff, "
+            "one-way latched cutoff until episode reset, or "
+            "the smooth goal-distance plus whole-arm-clearance handoff, or "
+            "reversible prediction-aware bidirectional weights, optionally followed "
+            "by a one-way pure-Base handoff (bidirectional_latched)."
         ),
     )
     parser.add_argument(
@@ -227,9 +329,58 @@ def main() -> None:
         help="Disable the default 25 mm residual cutoff for an ablation run.",
     )
     parser.add_argument("--output", type=Path, required=True)
+    parser.add_argument('--clearance-residual-limit', action='store_true',
+                        help='Evaluation-only Base-relative Residual cap in obstacle-clear states.')
+    parser.add_argument('--clearance-residual-full-m', type=float, default=.05)
+    parser.add_argument('--clearance-residual-limited-m', type=float, default=.08)
+    parser.add_argument('--clearance-residual-base-ratio', type=float, default=.25)
+    parser.add_argument('--clearance-residual-scope', choices=('global', 'near_goal'), default='global',
+                        help='global reproduces the original ablation; near_goal limits only convergence.')
+    parser.add_argument('--clearance-residual-goal-start-m', type=float, default=.10,
+                        help='near_goal: no attenuation at or above this goal distance.')
+    parser.add_argument('--clearance-residual-goal-full-m', type=float, default=.075,
+                        help='near_goal: full clearance-based attenuation at or below this goal distance.')
+    parser.add_argument('--bidirectional-base-full-m', type=float, default=.08,
+                        help='bidirectional: no Base reduction when its predicted gaps are >= this distance.')
+    parser.add_argument('--bidirectional-base-risk-m', type=float, default=.03,
+                        help='bidirectional: maximum proximity weight at/below this predicted gap.')
+    parser.add_argument('--bidirectional-base-min-weight', type=float, default=.25,
+                        help='bidirectional: nonzero minimum Base weight.')
+    parser.add_argument('--bidirectional-base-closing-full-m', type=float, default=.005,
+                        help='bidirectional: maximum closing weight when Base shrinks a gap by this amount.')
     args = parser.parse_args()
+    bidirectional_latched = args.residual_handoff_mode == 'bidirectional_latched'
+    bidirectional = args.residual_handoff_mode in {'bidirectional', 'bidirectional_latched'}
+    if bidirectional:
+        if args.base_only:
+            parser.error('bidirectional mode requires Base + Residual, not --base-only')
+        try:
+            compose_bidirectional_action(
+                np.zeros((1, 6)), np.zeros((1, 6)),
+                np.full((1, 8), .2), np.full((1, 8), .2), np.array([.2]),
+                residual_cutoff_position_m=(args.residual_cutoff_position_m
+                                            if bidirectional_latched else None),
+                **bidirectional_parameters(args),
+            )
+        except ValueError as error:
+            parser.error(str(error))
+    if args.clearance_residual_limit:
+        if args.base_only or args.residual_handoff_mode != 'latched25':
+            parser.error('--clearance-residual-limit requires latched25 and not --base-only')
+        thresholds = [args.clearance_residual_full_m, args.clearance_residual_limited_m,
+                      args.clearance_residual_base_ratio]
+        if (not np.isfinite(thresholds).all() or not 0 <= thresholds[0] < thresholds[1]
+                or not 0 <= thresholds[2] < 1):
+            parser.error('clearance limiter requires 0 <= full < limited and 0 <= ratio < 1')
+        if args.clearance_residual_scope == 'near_goal':
+            goal_thresholds = [args.clearance_residual_goal_full_m, args.clearance_residual_goal_start_m]
+            if (not np.isfinite(goal_thresholds).all()
+                    or not args.residual_cutoff_position_m < goal_thresholds[0] < goal_thresholds[1]):
+                parser.error('near_goal limiter requires cutoff < goal-full < goal-start')
     if args.episodes < 1 or args.num_envs < 1:
         parser.error("episodes and num-envs must be positive")
+    if args.paired_failures_from and (not args.base_only or args.scene != 'none'):
+        parser.error('--paired-failures-from requires --base-only --scene none')
     if (
         args.residual_cutoff_position_m is not None
         and args.residual_cutoff_position_m <= 0.0
@@ -247,14 +398,22 @@ def main() -> None:
     stage = args.stage or checkpoint_stage
     if stage not in {"s0", "s1", "s2"}:
         raise ValueError(f"invalid checkpoint stage {stage!r}")
-    # Historical checkpoints predate centralized S2/default fields. Merge
-    # their authoritative experiment values over today's complete schema.
-    base_path = (
-        "configs/experiments/paper_s2_lstm_sweep_single.yaml"
-        if stage == "s2"
-        else "configs/experiments/paper_full.yaml"
-    )
-    config = load_config(ROOT / base_path)
+    if bidirectional and stage == 's0':
+        parser.error('bidirectional mode requires an S1/S2 Residual checkpoint')
+    paired_cases = []
+    if args.paired_failures_from is not None:
+        if stage != 's1':
+            parser.error('paired static failure reconstruction requires the original S1 checkpoint')
+        paired_cases = failed_precision_cases(args.paired_failures_from.resolve())
+        args.episodes = len(paired_cases)
+        print(f'Paired Base-only evaluation: {args.episodes} failed cases; exact original goals; '
+              'no external obstacles; original controller/horizon unchanged', flush=True)
+    episode_seeds = ([int(row['seed']) for row in paired_cases] if paired_cases
+                     else list(range(args.seed, args.seed + args.episodes)))
+    source_by_seed = {int(row['seed']): row for row in paired_cases}
+    # Every stage uses the central schema; experiment values come from the
+    # checkpoint, including its LSTM configuration for S2.
+    config = load_config(ROOT / "configs/experiments/paper_full.yaml")
     deep_update(config, saved_config)
     if args.config is not None:
         deep_update(config, load_config(args.config.resolve()))
@@ -281,24 +440,27 @@ def main() -> None:
     template = ThesisHomotopyEnv(config)
     obs_dim = int(template.observation_space.shape[0])
     action_dim = int(template.action_space.shape[0])
+    plane_clearance_enabled = template._plane_clearance_enabled.copy()
     template.close()
     agent = ThesisPPOAgent(obs_dim, action_dim, config)
-    agent.load_state_dict(payload["agent"] if "agent" in payload else payload)
+    checkpoint_load_mode = load_evaluation_checkpoint(
+        agent, payload["agent"] if "agent" in payload else payload,
+        base_actor_checkpoint=args.base_actor_checkpoint, use_checkpoint_base=args.use_checkpoint_base,
+    )
+    if (args.clearance_residual_limit or bidirectional) and not getattr(agent, 'base_clearance_prediction_enabled', False):
+        parser.error('clearance weighting requires an S1/S2 checkpoint with eight Base predictions')
 
-    affinity = bool(config.get("train", {}).get("cpu_affinity", False))
-    configured_cpu_ids = config.get("train", {}).get("cpu_ids")
-    cpu_ids = None
-    if affinity and configured_cpu_ids is not None:
-        cpu_ids = [int(value) for value in configured_cpu_ids[: args.num_envs]]
-        if len(cpu_ids) != args.num_envs:
-            cpu_ids = None
+    cpu_ids = evaluation_cpu_ids(config, args.num_envs, args.cpu_ids)
     worker_seeds = [args.seed + index * 9973 for index in range(args.num_envs)]
     info_keys = (
         "collision", "obstacle_collision", "self_collision",
         "environment_collision", "joint_limit", "success",
         "obstacle_count", "obstacle_layout", "reference_error",
         "next_rho_position", "next_rho_orientation", "timeout",
-        "termination_reason", "d_min", "goal_error_norm", "executed_substeps",
+        "termination_reason", "d_min", "swept_d_min",
+        "swept_clearance_queries", "goal_error_norm", "executed_substeps",
+        "process_envelope_minimum_m", "endpoint_envelope_minimum_m",
+        "process_envelope_below_margin_duration_s",
         "joint_speed_peak_rad_s", "joint_acceleration_peak_rad_s2",
         "joint_jerk_peak_rad_s3", "commanded_joint_jerk_peak_rad_s3",
         "joint_jerk_rms_rad_s3", "commanded_joint_jerk_rms_rad_s3",
@@ -320,6 +482,7 @@ def main() -> None:
     observations = np.zeros((args.num_envs, obs_dim), dtype=np.float32)
     current_position_errors = np.full(args.num_envs, np.inf, dtype=np.float32)
     current_obstacle_clearances = np.full(args.num_envs, np.inf, dtype=np.float32)
+    base_handoff_latched = np.zeros(args.num_envs, dtype=bool)
     stats: dict[int, dict[str, object]] = {}
     reward_config = config["thesis"]["reward"]
     started = perf_counter()
@@ -332,9 +495,10 @@ def main() -> None:
         for worker in range(initial_workers):
             active_episode_ids[worker] = next_episode_id
             requests[worker] = episode_contract(scheduled_scenes[next_episode_id])
-            reset_seeds[worker] = args.seed + next_episode_id
+            reset_seeds[worker] = episode_seeds[next_episode_id]
             next_episode_id += 1
-        resets = pool.reset_many(requests, seeds=reset_seeds)
+        resets = (reset_paired_base_cases(pool, requests, reset_seeds, source_by_seed)
+                  if paired_cases else pool.reset_many(requests, seeds=reset_seeds))
         for worker, (observation, info) in resets.items():
             observations[worker] = observation
             current_position_errors[worker] = float(info["goal_error_norm"])
@@ -344,31 +508,33 @@ def main() -> None:
         while len(rows) < args.episodes:
             workers = tuple(active_episode_ids)
             batch_observations = observations[list(workers)]
-            base_actions = agent.predict_base_actions(batch_observations)
-            context_results = pool.residual_safety_context_many({
-                worker: base_actions[index]
-                for index, worker in enumerate(workers)
-            })
-            residual_safety_context = np.stack([
-                context_results[worker] for worker in workers
-            ]).astype(np.float32)
-            if args.residual_handoff_mode == "cutoff25":
+            if not args.base_only:
+                batch_observations = agent.prepare_observations(
+                    batch_observations, pool, worker_indices=workers,
+                )
+            if args.base_only:
+                actions = agent.predict_base_actions(batch_observations)
+                policy = {'residual_actions': np.zeros_like(actions)}
+                residual_authority = np.zeros(len(workers), dtype=np.float32)
+            elif args.residual_handoff_mode in {"cutoff25", "latched25", "bidirectional", "bidirectional_latched"}:
                 actions, _logp, _values, policy = agent.act_for_deployment(
                     batch_observations,
                     current_position_errors[list(workers)],
-                    residual_cutoff_position_m=args.residual_cutoff_position_m,
-                    residual_safety_context=residual_safety_context,
+                    residual_cutoff_position_m=(None if bidirectional else args.residual_cutoff_position_m),
+                    base_handoff_latched=(base_handoff_latched[list(workers)]
+                                          if args.residual_handoff_mode == "latched25" else None),
                 )
                 residual_authority = policy["residual_authority"]
+                if args.residual_handoff_mode == "latched25":
+                    base_handoff_latched[list(workers)] = policy["base_handoff_latched"]
             else:
                 actions, _logp, _values, policy = agent.act(
                     batch_observations,
                     deterministic=True,
-                    residual_safety_context=residual_safety_context,
                 )
-            if args.residual_handoff_mode == "full":
+            if not args.base_only and args.residual_handoff_mode == "full":
                 residual_authority = np.ones(len(workers), dtype=np.float32)
-            elif args.residual_handoff_mode == "smooth":
+            elif not args.base_only and args.residual_handoff_mode == "smooth":
                 residual_authority = np.asarray([
                     residual_handoff_authority(
                         current_position_errors[worker],
@@ -376,12 +542,39 @@ def main() -> None:
                     )
                     for worker in workers
                 ], dtype=np.float32)
+            if bidirectional:
+                current_gaps, predicted_gaps = base_predicted_envelope_clearances(
+                    batch_observations, max_obstacles=agent.max_obstacles,
+                    feature_dim=agent.obstacle_feature_dim,
+                    plane_clearance_enabled=(plane_clearance_enabled
+                        if agent.mounting_plane_in_safety_set else None),
+                )
+                actions, base_weight, residual_authority, weighted_latch = compose_bidirectional_action(
+                    policy['base_actions'], policy['residual_actions'],
+                    current_gaps, predicted_gaps, current_position_errors[list(workers)],
+                    residual_cutoff_position_m=(args.residual_cutoff_position_m
+                                                if bidirectional_latched else None),
+                    base_handoff_latched=(base_handoff_latched[list(workers)]
+                                          if bidirectional_latched else None),
+                    **bidirectional_parameters(args),
+                )
+                if bidirectional_latched:
+                    base_handoff_latched[list(workers)] = weighted_latch
+                for index, worker in enumerate(workers):
+                    stat = stats[worker]
+                    stat['base_weight_sum'] = stat.get('base_weight_sum', 0.) + float(base_weight[index])
+                    stat['base_weight_min'] = min(stat.get('base_weight_min', 1.), float(base_weight[index]))
+                    stat['base_limited_steps'] = stat.get('base_limited_steps', 0) + int(base_weight[index] < 1. - 1.e-7)
+                    stat['bidirectional_effective_gap_min_m'] = min(
+                        stat.get('bidirectional_effective_gap_min_m', float('inf')),
+                        float(np.min(np.minimum(current_gaps[index], predicted_gaps[index]))),
+                    )
             residual_disabled = residual_authority <= 1.0e-7
             residual_partial = (
                 (residual_authority > 1.0e-7)
                 & (residual_authority < 1.0 - 1.0e-7)
             )
-            if args.residual_handoff_mode != "cutoff25":
+            if args.residual_handoff_mode not in {"cutoff25", "latched25", "bidirectional", "bidirectional_latched"}:
                 # Full and smooth are research ablations.  The deployment
                 # contract above already composed the hard-cutoff actions.
                 actions = actions.copy()
@@ -389,13 +582,45 @@ def main() -> None:
                     (1.0 - residual_authority[:, None])
                     * policy["residual_actions"]
                 )
+            # Goal-handoff state was updated above, before risk attenuation.
+            # A zero risk-limited Residual must never latch the goal handoff.
+            if args.clearance_residual_limit:
+                effective_gap = base_predicted_effective_clearance(
+                    batch_observations, max_obstacles=agent.max_obstacles,
+                    feature_dim=agent.obstacle_feature_dim,
+                    plane_clearance_enabled=(plane_clearance_enabled
+                        if agent.mounting_plane_in_safety_set else None),
+                )
+                gate_scale = clearance_limited_residual_scale(
+                    policy['base_actions'], policy['residual_actions'], effective_gap,
+                    full_m=args.clearance_residual_full_m,
+                    limited_m=args.clearance_residual_limited_m,
+                    safe_base_ratio=args.clearance_residual_base_ratio,
+                    goal_distance_m=(current_position_errors[list(workers)]
+                        if args.clearance_residual_scope == 'near_goal' else None),
+                    goal_start_m=args.clearance_residual_goal_start_m,
+                    goal_full_m=args.clearance_residual_goal_full_m,
+                )
+                actions = (policy['base_actions']
+                           + (residual_authority * gate_scale)[:, None] * policy['residual_actions'])
+                # Keep handoff counters separate from general attenuation.
+                for index, worker in enumerate(workers):
+                    stat = stats[worker]
+                    stat.setdefault('clearance_limited_steps', 0)
+                    stat.setdefault('clearance_scale_sum', 0.)
+                    stat.setdefault('effective_clearance_min_m', float('inf'))
+                    stat.setdefault('clearance_limited_goal_max_m', 0.)
+                    stat['clearance_limited_steps'] += int(gate_scale[index] < 1. - 1.e-7
+                                                           and not residual_disabled[index])
+                    if gate_scale[index] < 1. - 1.e-7 and not residual_disabled[index]:
+                        stat['clearance_limited_goal_max_m'] = max(
+                            stat['clearance_limited_goal_max_m'], float(current_position_errors[worker]))
+                    stat['clearance_scale_sum'] += float(gate_scale[index])
+                    stat['effective_clearance_min_m'] = min(
+                        stat['effective_clearance_min_m'], float(effective_gap[index]))
             results = pool.step_many(
                 {
                     worker: actions[index]
-                    for index, worker in enumerate(workers)
-                },
-                base_clearance_changes={
-                    worker: residual_safety_context[index]
                     for index, worker in enumerate(workers)
                 },
             )
@@ -429,6 +654,13 @@ def main() -> None:
                 stat = stats[worker]
                 stat["return"] = float(stat["return"]) + adjusted_reward
                 stat["length"] = int(stat["length"]) + 1
+                handoff_now = (bool(base_handoff_latched[worker]) if bidirectional_latched
+                               else not bidirectional and bool(residual_disabled[index]))
+                if handoff_now and not stat["first_base_handoff_step"]:
+                    stat["first_base_handoff_step"] = int(stat["length"])
+                if stat["_previous_residual_disabled"] and not residual_disabled[index]:
+                    stat["residual_reactivation_count"] += 1
+                stat["_previous_residual_disabled"] = bool(residual_disabled[index])
                 stat["residual_disabled_steps"] = (
                     int(stat["residual_disabled_steps"])
                     + int(residual_disabled[index])
@@ -447,6 +679,25 @@ def main() -> None:
                 stat["composition_penalty_sum"] = (
                     float(stat["composition_penalty_sum"])
                     + composition_penalty
+                )
+                stat["swept_d_min"] = min(
+                    float(stat["swept_d_min"]),
+                    float(info.get("swept_d_min", np.inf)),
+                )
+                for key in ("process_envelope_minimum_m", "endpoint_envelope_minimum_m"):
+                    value = info.get(key)
+                    if value is not None:
+                        previous = stat[key]
+                        stat[key] = float(value) if previous is None else min(float(previous), float(value))
+                process_gap = info.get("process_envelope_minimum_m")
+                stat["process_envelope_violating_decisions"] = (
+                    int(stat["process_envelope_violating_decisions"]) + int(
+                        process_gap is not None and process_gap < float(reward_config["reference_clearance_guard_distance_m"])
+                    )
+                )
+                stat["process_envelope_below_margin_duration_s"] = (
+                    float(stat["process_envelope_below_margin_duration_s"])
+                    + float(info.get("process_envelope_below_margin_duration_s", 0.0))
                 )
                 stat["tcp_path_penalty_sum"] = (
                     float(stat["tcp_path_penalty_sum"])
@@ -558,9 +809,13 @@ def main() -> None:
                         float(stat.pop("residual_authority_sum"))
                         / int(stat["length"])
                     )
+                    if bidirectional:
+                        stat['base_weight_mean'] = stat.pop('base_weight_sum') / int(stat['length'])
+                        stat['base_limited_fraction'] = stat.pop('base_limited_steps') / int(stat['length'])
+                    stat.pop("_previous_residual_disabled")
                     rows.append({
                         "episode": episode_id + 1,
-                        "seed": args.seed + episode_id,
+                        "seed": episode_seeds[episode_id],
                         "scene": scheduled_scenes[episode_id],
                         **stat,
                         "mean_abs_action": float(stat["action_abs_sum"]) / int(stat["length"]),
@@ -568,21 +823,29 @@ def main() -> None:
                         "final_orientation_rad": orientation,
                         "final_reference_error": reference,
                         "termination_reason": info["termination_reason"],
+                        **({
+                            'paired_source_layout': paired_cases[episode_id]['obstacle_layout'],
+                            'paired_source_final_position_m': float(paired_cases[episode_id]['final_position_m']),
+                            'paired_source_final_orientation_rad': float(paired_cases[episode_id]['final_orientation_rad']),
+                            'paired_source_collision': paired_cases[episode_id]['collision'] == 'True',
+                        } if paired_cases else {}),
                     })
                     if next_episode_id < args.episodes:
                         active_episode_ids[worker] = next_episode_id
                         reset_requests[worker] = episode_contract(
                             scheduled_scenes[next_episode_id]
                         )
-                        reset_seeds[worker] = args.seed + next_episode_id
+                        reset_seeds[worker] = episode_seeds[next_episode_id]
                         next_episode_id += 1
             if reset_requests:
-                resets = pool.reset_many(reset_requests, seeds=reset_seeds)
+                resets = (reset_paired_base_cases(pool, reset_requests, reset_seeds, source_by_seed)
+                          if paired_cases else pool.reset_many(reset_requests, seeds=reset_seeds))
                 for worker, (observation, info) in resets.items():
                     observations[worker] = observation
                     current_position_errors[worker] = float(info["goal_error_norm"])
                     current_obstacle_clearances[worker] = float(info["d_min"])
                     stats[worker] = new_stats(info)
+                    base_handoff_latched[worker] = False
 
     rows.sort(key=lambda row: int(row["episode"]))
     numeric_columns = (
@@ -592,6 +855,7 @@ def main() -> None:
         "final_position_m", "final_orientation_rad", "final_reference_error",
         "mean_abs_action", "action_abs_max", "residual_penalty_sum",
         "composition_penalty_sum",
+        "swept_d_min",
         "tcp_path_penalty_sum", "tcp_path_length_m",
         "joint_path_length_rad", "direct_tcp_distance_m",
         "tcp_path_efficiency_ratio",
@@ -609,7 +873,19 @@ def main() -> None:
         "joint_position_clip_fraction", "joint_position_clip_max_rad",
         "residual_disabled_fraction",
         "residual_partial_fraction", "residual_authority_mean",
+        "first_base_handoff_step", "residual_reactivation_count",
     )
+    if reward_config.get("reference_clearance_process_minimum", False):
+        numeric_columns += (
+            "process_envelope_minimum_m", "endpoint_envelope_minimum_m",
+            "process_envelope_violating_decisions", "process_envelope_below_margin_duration_s",
+        )
+    if args.clearance_residual_limit:
+        numeric_columns += ('clearance_limited_steps', 'clearance_scale_sum',
+                            'effective_clearance_min_m', 'clearance_limited_goal_max_m')
+    if bidirectional:
+        numeric_columns += ('base_weight_mean', 'base_weight_min', 'base_limited_fraction',
+                            'bidirectional_effective_gap_min_m')
     pose5_arrival_times = [
         float(row["first_pose5_time_s"])
         for row in rows if int(row["first_pose5_step"]) > 0
@@ -621,10 +897,46 @@ def main() -> None:
         "episodes": args.episodes,
         "elapsed_s": perf_counter() - started,
         "seed_base": args.seed,
+        "episode_seeds": episode_seeds,
+        "base_only": args.base_only,
+        "paired_failures_from": str(args.paired_failures_from.resolve()) if paired_cases else None,
+        "paired_goal_reconstruction": bool(paired_cases),
         "checkpoint": str(checkpoint),
         "checkpoint_step": int(payload.get("global_step", payload.get("step", 0))),
-        "residual_handoff_mode": args.residual_handoff_mode,
-        "residual_cutoff_position_m": args.residual_cutoff_position_m,
+        "checkpoint_load_mode": checkpoint_load_mode,
+        "frozen_base": getattr(agent, 'base_checkpoint_provenance', None),
+        "use_checkpoint_base": args.use_checkpoint_base,
+        "network_type": type(agent).__name__,
+        "environment_observation_dim": agent.environment_obs_dim,
+        "actor_input_dim": agent.actor[0].in_features,
+        "critic_input_dim": agent.value[0].in_features,
+        "residual_handoff_mode": 'base_only' if args.base_only else args.residual_handoff_mode,
+        "base_handoff_until_episode_end": not args.base_only and args.residual_handoff_mode in {"latched25", "bidirectional_latched"},
+        "residual_cutoff_position_m": (None if bidirectional and not bidirectional_latched
+                                       else args.residual_cutoff_position_m),
+        "bidirectional_action_weighting": {
+            "enabled": bidirectional,
+            **(bidirectional_parameters(args) if bidirectional else {}),
+            "reversible": bidirectional and not bidirectional_latched,
+            "reversible_before_handoff": bidirectional,
+            "permanent_goal_handoff": bidirectional_latched,
+            "base_weight_after_handoff": 1.0 if bidirectional_latched else None,
+            "distance_source": "current_and_original_base_controller_reachable_endpoint_per_envelope",
+            "swept_safety_guarantee": False,
+        },
+        "clearance_residual_limit": {
+            "enabled": args.clearance_residual_limit,
+            "scope": args.clearance_residual_scope,
+            "goal_start_m": (args.clearance_residual_goal_start_m
+                             if args.clearance_residual_scope == 'near_goal' else None),
+            "goal_full_m": (args.clearance_residual_goal_full_m
+                            if args.clearance_residual_scope == 'near_goal' else None),
+            "full_m": args.clearance_residual_full_m,
+            "limited_m": args.clearance_residual_limited_m,
+            "safe_base_l2_ratio": args.clearance_residual_base_ratio,
+            "distance_source": "min_current_and_controller_reachable_base_endpoint",
+            "swept_safety_guarantee": False,
+        },
         "residual_handoff_thresholds_m": {
             "goal_base": RESIDUAL_HANDOFF_GOAL_BASE_M,
             "goal_full": RESIDUAL_HANDOFF_GOAL_FULL_M,
@@ -666,6 +978,15 @@ def main() -> None:
             rows, "selected_avoidance_route"
         ),
     }
+    if reward_config.get("reference_clearance_process_minimum", False):
+        report["process_envelope_safety"] = {
+            "margin_m": float(reward_config["reference_clearance_guard_distance_m"]),
+            "violating_episodes": sum(int(row["process_envelope_violating_decisions"]) > 0 for row in rows),
+            "violation_rate": float(np.mean([
+                int(row["process_envelope_violating_decisions"]) > 0 for row in rows
+            ])),
+            "distance_source": "envelope_process_minimum",
+        }
     output = args.output.resolve()
     output.parent.mkdir(parents=True, exist_ok=True)
     if output.exists() or output.with_suffix(".csv").exists():

@@ -12,6 +12,7 @@ import torch
 
 from rl_risk_sac.algorithms.networks import ObstacleSetEncoder
 from rl_risk_sac.algorithms.thesis_ppo import ThesisPPOAgent
+from rl_risk_sac.tasks.s0_reaching import S0_OBSERVATION_DIM
 from rl_risk_sac.envs.thesis_homotopy_env_reduced_observation import (
     ThesisHomotopyEnv,
 )
@@ -30,7 +31,6 @@ from rl_risk_sac.tasks.reference_reaching import (
     REFERENCE_BASE_OBSERVATION_DIM,
     REFERENCE_PPO_OBSERVATION_DIM,
     RESIDUAL_BASE_OBSERVATION_DIM,
-    closest_points_segment_obb,
     obstacle_feature_dim,
     reference_ppo_observation_dim,
     reference_ppo_reward,
@@ -58,7 +58,7 @@ class ReferenceS0Tests(unittest.TestCase):
 
     def test_reset_uses_fixed_orientation_and_plane_only_safety_set(self):
         observation, info = self.env.reset(seed=11001)
-        self.assertEqual(observation.shape, (REFERENCE_PPO_OBSERVATION_DIM,))
+        self.assertEqual(observation.shape, (S0_OBSERVATION_DIM,))
         self.assertTrue(self.env.observation_space.contains(observation))
         np.testing.assert_allclose(
             info["goal_quaternion"], self.env.fixed_goal_quaternion, atol=1.0e-7
@@ -75,25 +75,15 @@ class ReferenceS0Tests(unittest.TestCase):
         np.testing.assert_allclose(
             observation[25:28], info["orientation_error_vector"], atol=1.0e-7
         )
-        np.testing.assert_array_equal(observation[28:34], 0.0)
         np.testing.assert_allclose(
             np.linalg.norm(observation[22:25]), info["goal_error_norm"], atol=1.0e-7
         )
         np.testing.assert_allclose(
             np.linalg.norm(observation[25:28]), info["orientation_error_norm"], atol=1.0e-7
         )
-        feature_end = (
-            REFERENCE_BASE_OBSERVATION_DIM
-            + DEFAULT_MAX_OBSTACLES * OBSTACLE_FEATURE_DIM
-        )
-        rows = observation[
-            REFERENCE_BASE_OBSERVATION_DIM:feature_end
-        ].reshape(DEFAULT_MAX_OBSTACLES, OBSTACLE_FEATURE_DIM)
-        np.testing.assert_allclose(rows[0, 6:], [0.0, 0.0, -1.0])
-        np.testing.assert_array_equal(rows[1:], 0.0)
-        np.testing.assert_array_equal(
-            observation[feature_end:], [1.0] + [0.0] * 7
-        )
+        plane = observation[28:]
+        self.assertEqual(plane.shape, (11,))
+        np.testing.assert_allclose(plane[8:], [0.0, 0.0, -1.0])
 
     def test_action_is_a_joint_angle_increment(self):
         self.env.reset(seed=11001)
@@ -289,7 +279,7 @@ class ReferenceS0Tests(unittest.TestCase):
         self.assertEqual(thesis["stage"], "s0")
         self.assertTrue(thesis["simple_reaching_mode"])
         self.assertFalse(thesis["blocking_obstacle_mode"])
-        self.assertEqual(thesis["horizon"], 120)
+        self.assertEqual(thesis["horizon"], 400)
         self.assertAlmostEqual(thesis["control_dt"], 0.4)
         self.assertAlmostEqual(thesis["joint_delta_limit_rad"], np.deg2rad(3.0))
         np.testing.assert_allclose(
@@ -298,6 +288,7 @@ class ReferenceS0Tests(unittest.TestCase):
         )
         self.assertTrue(controller["enabled"])
         self.assertEqual(controller["real_control_frequency_hz"], 125.0)
+        self.assertEqual(controller["position_gain_s_inv"], 1.0)
         np.testing.assert_allclose(
             controller["joint_velocity_limits_rad_s"],
             np.full(6, np.deg2rad(10.0)),
@@ -317,7 +308,7 @@ class ReferenceS0Tests(unittest.TestCase):
     def test_base_clearance_prediction_uses_reachable_cb31_position(self):
         config = load_config(
             ROOT / "configs/experiments/"
-            "paper_s1_single_mix80_plane_clearance5_balanced_10deg_horizon150.yaml"
+            "paper_s1_single_obb_smooth_10deg_delta3_horizon120_2m.yaml"
         )
         config["device"] = "cpu"
         config["device_selection"]["print_summary"] = False
@@ -349,12 +340,12 @@ class ReferenceS0Tests(unittest.TestCase):
             # the live controller's acceleration history.
             controller_velocity = env.motion_controller.previous_velocity.copy()
             with patch.object(
-                env, "_plane_geometry", wraps=env._plane_geometry
-            ) as plane_geometry:
+                env, "_plane_link_clearances", wraps=env._plane_link_clearances
+            ) as plane_clearances:
                 env.base_clearance_changes(action)
-            # Current and controller-reachable future clearances both include
-            # the mounting plane in the unified safety set.
-            self.assertEqual(plane_geometry.call_count, 2)
+            # Observation-time current clearances are cached; the reachable
+            # future still measures the plane with the same exclusions.
+            self.assertEqual(plane_clearances.call_count, 1)
             q_after, _ = env.robot.joint_state_exact()
             np.testing.assert_allclose(q_after, q, atol=1.0e-12)
             np.testing.assert_array_equal(
@@ -365,7 +356,7 @@ class ReferenceS0Tests(unittest.TestCase):
 
     def test_cb31_scheduler_updates_at_125hz_and_holds_at_240hz(self):
         config = load_config(
-            ROOT / "configs/experiments/paper_s0_cb31_10deg_horizon150.yaml"
+            ROOT / "configs/experiments/paper_s0_cb31_10deg_horizon120_delta3_horizontal_tool_smooth5m.yaml"
         )
         config["device"] = "cpu"
         config["device_selection"]["print_summary"] = False
@@ -387,7 +378,11 @@ class ReferenceS0Tests(unittest.TestCase):
         finally:
             env.close()
 
-    def test_static_obstacle_uses_six_clearances_and_nearest_direction(self):
+    def test_static_obstacle_uses_eight_clearances_and_nearest_direction(self):
+        self.env.close()
+        config = deepcopy(self.config)
+        config['thesis'].update(stage='s1', simple_reaching_mode=False)
+        self.env = ThesisHomotopyEnv(config)
         self.env.configure_episode("static")
         observation, info = self.env.reset(seed=11001)
         np.testing.assert_allclose(
@@ -402,16 +397,22 @@ class ReferenceS0Tests(unittest.TestCase):
         mask = observation[-DEFAULT_MAX_OBSTACLES:]
         np.testing.assert_array_equal(mask, [1.0, 1.0] + [0.0] * 6)
         geometry = self.env._obstacle_geometries()[0]
+        self.assertEqual(
+            tuple(item.name for item in self.env.robot.envelopes()),
+            tuple(map(str, range(1, 9))),
+        )
+        self.assertGreater(len(self.env.robot.envelopes()), 6)
+        self.assertEqual(geometry.distances.shape, (8,))
         np.testing.assert_allclose(
-            rows[0, :6],
+            rows[0, :8],
             geometry.distances / OBSTACLE_CLEARANCE_SCALE_M,
             atol=1.0e-6,
         )
         np.testing.assert_allclose(
-            rows[0, 6:], geometry.nearest_direction, atol=1.0e-6
+            rows[0, 8:], geometry.nearest_direction, atol=1.0e-6
         )
-        self.assertAlmostEqual(float(np.linalg.norm(rows[0, 6:])), 1.0, places=6)
-        np.testing.assert_allclose(rows[1, 6:], [0.0, 0.0, -1.0])
+        self.assertAlmostEqual(float(np.linalg.norm(rows[0, 8:])), 1.0, places=6)
+        np.testing.assert_allclose(rows[1, 8:], [0.0, 0.0, -1.0])
         np.testing.assert_array_equal(rows[2:], 0.0)
 
         collision_data = p.getCollisionShapeData(
@@ -445,22 +446,6 @@ class ReferenceS0Tests(unittest.TestCase):
         self.assertGreaterEqual(info["obstacle_sampling_proposals"], 16000)
         self.assertGreaterEqual(info["obstacle_sampling_time_s"], 1.0)
 
-    def test_segment_obb_distance_and_direction_are_exact(self):
-        segment_point, box_point, direction, distance, fraction = (
-            closest_points_segment_obb(
-                np.asarray([-2.0, 2.0, 0.0]),
-                np.asarray([2.0, 2.0, 0.0]),
-                np.zeros(3),
-                np.ones(3),
-                np.eye(3),
-            )
-        )
-        self.assertAlmostEqual(distance, 1.0, places=7)
-        self.assertGreaterEqual(fraction, 0.25)
-        self.assertLessEqual(fraction, 0.75)
-        np.testing.assert_allclose(segment_point[1], 2.0, atol=1.0e-7)
-        np.testing.assert_allclose(box_point[1], 1.0, atol=1.0e-7)
-        np.testing.assert_allclose(direction, [0.0, -1.0, 0.0], atol=1.0e-7)
 
     def test_swept_obb_envelope_contains_all_translated_boxes(self):
         quaternion = np.asarray(
@@ -484,9 +469,12 @@ class ReferenceS0Tests(unittest.TestCase):
         ))
 
     def test_s2_lstm_prediction_is_one_swept_set_element(self):
-        config = load_config(
-            ROOT / "configs/experiments/paper_s2_lstm_sweep_single.yaml"
-        )
+        config = deepcopy(self.config)
+        config["thesis"]["stage"] = "s2"
+        config["thesis"]["control_dt"] = 0.4
+        config["thesis"]["obstacle_geometry_check_interval_substeps"] = 96
+        config["thesis"]["dynamic_prediction"]["enabled"] = True
+        config["thesis"]["reference_ppo"]["mounting_plane"]["enabled"] = False
         config["device"] = "cpu"
         config["device_selection"]["print_summary"] = False
         model_config = {
@@ -560,9 +548,10 @@ class ReferenceS0Tests(unittest.TestCase):
                 env.close()
 
     def test_hybrid_scene_moves_only_dynamic_obstacle(self):
-        config = load_config(
-            ROOT / "configs/experiments/paper_s2_lstm_sweep_hybrid.yaml"
-        )
+        config = deepcopy(self.config)
+        config["thesis"]["stage"] = "s2"
+        config["thesis"]["simple_reaching_mode"] = False
+        config["thesis"]["reference_ppo"]["mounting_plane"]["enabled"] = False
         config["device"] = "cpu"
         config["device_selection"]["print_summary"] = False
         config["thesis"]["dynamic_prediction"]["enabled"] = False
@@ -654,13 +643,13 @@ class ReferenceS0Tests(unittest.TestCase):
         finally:
             handle.remove()
         self.assertEqual(len(captured), 1)
-        self.assertEqual(captured[0].shape, (3, 70))
+        self.assertEqual(captured[0].shape, (3, 50))
         torch.testing.assert_close(
             captured[0][:, :RESIDUAL_BASE_OBSERVATION_DIM],
             torch.cat(
                 [
-                    observations[:, :13],
-                    observations[:, 20:REFERENCE_BASE_OBSERVATION_DIM],
+                    observations[:, :6],
+                    observations[:, 22:28],
                 ],
                 dim=-1,
             ),
@@ -670,96 +659,33 @@ class ReferenceS0Tests(unittest.TestCase):
         )
         self.assertFalse(captured[0][:, -6:].requires_grad)
 
-    def test_v11_stage_initialization_preserves_policy_with_zero_new_columns(self):
+    def test_current_envelope_checkpoint_roundtrip_preserves_policy(self):
         config = deepcopy(self.config)
         config["thesis"]["stage"] = "s1"
         source = ThesisPPOAgent(REFERENCE_PPO_OBSERVATION_DIM, 6, config)
-        with torch.no_grad():
-            # A genuine v11 Residual had full 34-D base state plus the 32-D
-            # obstacle encoding, but none of the later safety/Base blocks.
-            source.residual_actor[0].weight[:, 59:].zero_()
-        observations = torch.randn(5, REFERENCE_PPO_OBSERVATION_DIM)
-        observations[:, -DEFAULT_MAX_OBSTACLES:] = 0.0
-        observations[:, -DEFAULT_MAX_OBSTACLES] = 1.0
-        expected = source._policy_components(observations)[0].detach().clone()
-
-        old_state = deepcopy(source.state_dict())
-        old_state["policy_contract"] = (
-            "ppo_joint_delta_residual_obb_clearance_direction_set_qdot_v11"
-        )
-        compact_weight = old_state["residual_actor"]["0.weight"]
-        old_weight = torch.zeros(
-            compact_weight.shape[0], 66, dtype=compact_weight.dtype
-        )
-        old_weight[:, :13] = compact_weight[:, :13]
-        old_weight[:, 20:34] = compact_weight[:, 13:27]
-        old_weight[:, 34:66] = compact_weight[:, 27:59]
-        old_state["residual_actor"]["0.weight"] = old_weight
-
         restored = ThesisPPOAgent(REFERENCE_PPO_OBSERVATION_DIM, 6, config)
-        restored.initialize_from_stage_checkpoint(old_state, action_std=0.02)
-        actual = restored._policy_components(observations)[0].detach()
-        torch.testing.assert_close(actual, expected, rtol=0, atol=0)
+        restored.load_state_dict(deepcopy(source.state_dict()))
+        observations = torch.randn(5, REFERENCE_PPO_OBSERVATION_DIM)
+        observations[:, -DEFAULT_MAX_OBSTACLES:] = 1.0
         torch.testing.assert_close(
-            restored.residual_actor[0].weight[:, 59:],
-            torch.zeros_like(restored.residual_actor[0].weight[:, 59:]),
-            rtol=0,
-            atol=0,
+            source._policy_components(observations)[0],
+            restored._policy_components(observations)[0],
+            rtol=0, atol=0,
         )
 
-    def test_route_geometry_checkpoint_can_return_to_compact_observation(self):
-        route_config = deepcopy(self.config)
-        route_config["thesis"]["stage"] = "s1"
-        route_config["thesis"]["observation"]["obstacle_set"][
-            "feature_mode"
-        ] = "route_geometry"
-        route_dim = obstacle_feature_dim("route_geometry")
-        route_obs_dim = reference_ppo_observation_dim(
-            DEFAULT_MAX_OBSTACLES, route_dim
-        )
-        source = ThesisPPOAgent(route_obs_dim, 6, route_config)
-
-        compact_config = deepcopy(self.config)
-        compact_config["thesis"]["stage"] = "s1"
-        compact_config["thesis"]["observation"]["obstacle_set"][
-            "feature_mode"
-        ] = "clearance_direction"
-        restored = ThesisPPOAgent(REFERENCE_PPO_OBSERVATION_DIM, 6, compact_config)
-        restored.initialize_from_stage_checkpoint(
-            deepcopy(source.state_dict()), action_std=0.0135
-        )
-
-        source_actor_weight = source.actor_obstacle_encoder.state_dict()[
-            "phi.0.weight"
-        ]
-        restored_actor_weight = restored.actor_obstacle_encoder.state_dict()[
-            "phi.0.weight"
-        ]
-        torch.testing.assert_close(
-            restored_actor_weight,
-            source_actor_weight[:, :OBSTACLE_FEATURE_DIM],
-            rtol=0,
-            atol=0,
-        )
-        source_value_weight = source.value_obstacle_encoder.state_dict()[
-            "phi.0.weight"
-        ]
-        restored_value_weight = restored.value_obstacle_encoder.state_dict()[
-            "phi.0.weight"
-        ]
-        torch.testing.assert_close(
-            restored_value_weight,
-            source_value_weight[:, :OBSTACLE_FEATURE_DIM],
-            rtol=0,
-            atol=0,
-        )
-        self.assertEqual(restored.obs_dim, REFERENCE_PPO_OBSERVATION_DIM)
-        self.assertEqual(restored.obstacle_feature_dim, OBSTACLE_FEATURE_DIM)
+    def test_old_obstacle_contract_requires_fresh_residual(self):
+        config = deepcopy(self.config)
+        config["thesis"]["stage"] = "s1"
+        agent = ThesisPPOAgent(REFERENCE_PPO_OBSERVATION_DIM, 6, config)
+        old_state = deepcopy(agent.state_dict())
+        old_state["policy_contract"] = "ppo_old_capsule_contract"
+        with self.assertRaisesRegex(ValueError, "old obstacle geometry"):
+            agent.initialize_from_stage_checkpoint(old_state, action_std=0.02)
 
     def test_s0_base_override_preserves_avoidance_modules(self):
         s0_config = deepcopy(self.config)
         s0_config["thesis"]["stage"] = "s0"
-        s0_agent = ThesisPPOAgent(REFERENCE_PPO_OBSERVATION_DIM, 6, s0_config)
+        s0_agent = ThesisPPOAgent(S0_OBSERVATION_DIM, 6, s0_config)
         with torch.no_grad():
             for parameter in s0_agent.actor.parameters():
                 parameter.fill_(0.0123)
@@ -856,16 +782,16 @@ class ReferenceS0Tests(unittest.TestCase):
         self.env.blocking_obstacle_mode = True
         self.env.configure_episode("static")
         self.env.reset(seed=11001)
-        capsules = self.env.robot.capsules()
+        envelopes = self.env.robot.envelopes()
         for offset in (
             np.zeros(3, dtype=np.float32),
             np.asarray([0.03, -0.02, 0.01], dtype=np.float32),
             np.asarray([-0.04, 0.01, 0.05], dtype=np.float32),
         ):
             position = self.env.obstacle_position + offset
-            fast = self.env._minimum_obstacle_clearance_for(capsules, position)
+            fast = self.env._minimum_obstacle_clearance_for(envelopes, position)
             full = self.env._obstacle_geometry_for(
-                capsules, position, np.zeros(3, dtype=np.float32)
+                envelopes, position, np.zeros(3, dtype=np.float32)
             ).distance_min
             self.assertAlmostEqual(fast, full, places=7)
 
@@ -885,20 +811,31 @@ class ReferenceS0Tests(unittest.TestCase):
             patch.object(
                 self.env, "_collision_events", wraps=self.env._collision_events
             ) as collision_events,
+            patch.object(
+                self.env,
+                "_mesh_link_clearances",
+                wraps=self.env._mesh_link_clearances,
+            ) as mesh_clearances,
         ):
-            self.env.step(np.zeros(6, dtype=np.float32))
+            _, _, _, _, _, info = self.env.step(np.zeros(6, dtype=np.float32))
         # Intermediate physical contact detection remains at 240 Hz, while
-        # OBB/capsule geometry is computed once for the exact action endpoint.
+        # OBB/envelope geometry is computed once for the exact action endpoint.
         self.assertEqual(obstacle_geometry.call_count, 1)
         self.assertEqual(self_geometry.call_count, 1)
         self.assertEqual(collision_events.call_count, self.env.substeps)
+        self.assertEqual(mesh_clearances.call_count, self.env.substeps)
+        self.assertEqual(info["swept_clearance_queries"], self.env.substeps)
+        self.assertEqual(np.asarray(info["swept_clearance_body"]).shape, (8,))
 
     def test_robot_wide_contact_query_preserves_obstacle_detection(self):
         self.env.simple_reaching_mode = False
         self.env.configure_episode("static")
         self.env.reset(seed=11001)
-        capsule = self.env.robot.capsules()[3]
-        contact_position = 0.5 * (capsule.start + capsule.end)
+        envelope = next(
+            item for item in self.env.robot.envelopes()
+            if item.name == "7"
+        )
+        contact_position = 0.5 * (envelope.start + envelope.end)
         p.resetBasePositionAndOrientation(
             self.env.obstacle_id,
             contact_position.tolist(),
@@ -950,6 +887,99 @@ class ReferenceS0Tests(unittest.TestCase):
         self.assertAlmostEqual(fields["c_proximity_ungated"], 3.0)
         self.assertAlmostEqual(fields["c_proximity"], 1.5)
         self.assertAlmostEqual(reward, expected_goal - 1.5)
+
+    def test_executed_clearance_progress_is_asymmetric_and_penetration_sensitive(self):
+        from rl_risk_sac.tasks.reference_reaching import clearance_progress_reward
+
+        improvement, improvement_fields = clearance_progress_reward(
+            (0.03,), (0.04,),
+            safety_distance=0.12,
+            improvement_weight=10.0,
+            degradation_weight=20.0,
+        )
+        degradation, degradation_fields = clearance_progress_reward(
+            (0.04,), (0.03,),
+            safety_distance=0.12,
+            improvement_weight=10.0,
+            degradation_weight=20.0,
+        )
+        penetration, _ = clearance_progress_reward(
+            (0.0,), (-0.01,),
+            safety_distance=0.12,
+            improvement_weight=10.0,
+            degradation_weight=20.0,
+        )
+        self.assertAlmostEqual(improvement, 1.1805555555555556)
+        self.assertAlmostEqual(degradation, -2.361111111111111)
+        self.assertLess(penetration, 0.0)
+        self.assertAlmostEqual(
+            improvement_fields["clearance_improvement_potential"],
+            degradation_fields["clearance_degradation_potential"],
+        )
+        self.assertLess(improvement + degradation, 0.0)
+
+    def test_clearance_guard_is_persistent_inside_thirty_millimetres(self):
+        from rl_risk_sac.tasks.reference_reaching import clearance_guard_penalty
+
+        expected = {
+            0.030: 0.0,
+            0.025: 10.0 * (5.0 / 30.0) ** 2,
+            0.020: 10.0 * (10.0 / 30.0) ** 2,
+            0.010: 10.0 * (20.0 / 30.0) ** 2,
+            0.003: 10.0 * (27.0 / 30.0) ** 2,
+            0.000: 10.0,
+            -0.010: 10.0,
+        }
+        for clearance, expected_penalty in expected.items():
+            penalty, fields = clearance_guard_penalty(
+                (0.20, clearance, 0.10),
+                guard_distance=0.03,
+                penalty_weight=10.0,
+            )
+            self.assertAlmostEqual(penalty, expected_penalty)
+            self.assertAlmostEqual(fields["clearance_guard_minimum_m"], clearance)
+
+    def test_swept_mesh_clearance_drives_guard_without_changing_endpoint_progress(self):
+        parameters = {
+            "reference_obstacle_threshold": 0.12,
+            "reference_obstacle_clearance_weight": 0.0,
+            "reference_obstacle_clearance_power": 1.0,
+            "reference_obstacle_collision_entry_penalty": 100.0,
+            "reference_obstacle_collision_penalty": 20.0,
+            "reference_self_collision_penalty": 10.0,
+            "reference_environment_collision_penalty": 20.0,
+            "reference_clearance_improvement_weight": 10.0,
+            "reference_clearance_degradation_weight": 20.0,
+            "reference_clearance_risk_cap": 2.0,
+            "reference_clearance_guard_distance": 0.03,
+            "reference_clearance_guard_weight": 10.0,
+        }
+        result = compute_step_reward(
+            reference_error=0.2,
+            obstacle_collision=False,
+            obstacle_first_contact=False,
+            self_collision=False,
+            environment_collision=False,
+            obstacle_clearances=(0.10,) * 6,
+            swept_obstacle_clearances=(0.10, 0.01, 0.10, 0.10, 0.10, 0.10),
+            clearance_progress_before=(0.04,) * 5,
+            clearance_progress_after=(0.05,) * 5,
+            parameters=parameters,
+            obstacle_risk=0.0,
+            self_risk=0.0,
+            obstacle_distance=0.01,
+            self_distance=0.25,
+            obstacle_safe_distance=0.05,
+            self_safe_distance=0.005,
+        )
+        self.assertAlmostEqual(
+            result.fields["reference_clearance_guard_penalty"],
+            10.0 * (20.0 / 30.0) ** 2,
+        )
+        self.assertAlmostEqual(result.fields["swept_clearance_minimum_m"], 0.01)
+        self.assertGreater(
+            result.fields["reference_clearance_progress_reward"], 0.0
+        )
 
     def test_obstacle_first_contact_has_one_time_entry_cost(self):
         parameters = {

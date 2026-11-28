@@ -1,0 +1,13 @@
+# Experiment A: replace endpoint proximity cost with the minimum of the
+# identical valid envelope gaps over the initial state and every physics step.
+# One cost per policy decision, never a sum of 96 substep costs.
+# All network, scene, controller and other reward settings are inherited.
+includes:
+  - paper_s1_single_obb_smooth_10deg_delta3_horizon120_2m.yaml
+
+thesis:
+  reward:
+    reference_clearance_process_minimum: true
+
+train:
+  total_steps: 2000000  # additional transitions when used with --resume

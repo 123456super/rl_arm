@@ -1,0 +1,9 @@
+{
+  "algorithm": "PPO",
+  "stage": "s1",
+  "steps": 3000064,
+  "global_step": 3000064,
+  "run_steps": 64,
+  "episodes": 30000,
+  "mean_return_last100": null
+}

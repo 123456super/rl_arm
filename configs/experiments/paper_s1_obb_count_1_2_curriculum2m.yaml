@@ -1,6 +1,6 @@
 # S1-B obstacle-count curriculum initialized from the accepted smoothed
-# single-OBB policy.  Keep its 10 deg/s CB3.1 controller, 3-degree joint
-# increment, 120-step horizon, compact9 obstacle contract, reward, and
+# single-OBB policy. Inherit the parent experiment's controller, action ranges,
+# episode horizon, obstacle observation contract, reward, and
 # Butterworth/quintic execution smoothing unchanged.  Only the static
 # obstacle-count/layout distribution and fine-tuning schedule change here.
 includes:

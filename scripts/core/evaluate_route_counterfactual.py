@@ -13,7 +13,8 @@ from time import perf_counter
 import numpy as np
 import torch
 
-from rl_risk_sac.algorithms.thesis_ppo import ThesisPPOAgent
+from rl_risk_sac.algorithms.thesis_ppo import ThesisPPOAgent, load_policy_for_evaluation
+from rl_risk_sac.utils.frozen_base import add_frozen_base_arguments
 from rl_risk_sac.envs.parallel_thesis_env import ParallelThesisEnvPool
 from rl_risk_sac.utils.config import deep_update, load_config
 
@@ -98,10 +99,15 @@ def summarize(rows: list[dict[str, object]]) -> dict[str, object]:
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--checkpoint", type=Path, required=True)
+    add_frozen_base_arguments(parser)
     parser.add_argument("--pairs", type=int, default=200)
     parser.add_argument("--seed", type=int, default=51001)
     parser.add_argument("--device")
     parser.add_argument("--output", type=Path, required=True)
+    parser.add_argument(
+        "--residual-handoff-mode", choices=("latched25", "cutoff25"), default="latched25",
+        help="One-way Base handoff until episode reset, or historical reversible cutoff.",
+    )
     parser.add_argument(
         "--residual-cutoff-position-m", type=float, default=0.025,
         help="Deployment handoff threshold; use 0 to keep full Residual authority.",
@@ -133,7 +139,8 @@ def main() -> None:
     obs_dim = int(source.observation_space.shape[0])
     action_dim = int(source.action_space.shape[0])
     agent = ThesisPPOAgent(obs_dim, action_dim, config)
-    agent.load_state_dict(payload["agent"] if "agent" in payload else payload)
+    load_policy_for_evaluation(agent, payload["agent"] if "agent" in payload else payload,
+        base_actor_checkpoint=args.base_actor_checkpoint, use_checkpoint_base=args.use_checkpoint_base)
 
     info_keys = (
         "collision", "obstacle_collision", "self_collision",
@@ -207,32 +214,26 @@ def main() -> None:
                     info["goal_error_norm"] for info in initial_infos
                 ], dtype=np.float32)
                 done = np.zeros(4, dtype=bool)
+                base_handoff_latched = np.zeros(4, dtype=bool)
                 while not bool(np.all(done)):
-                    base_actions = agent.predict_base_actions(observations)
-                    contexts = pool.residual_safety_context_many({
-                        worker: base_actions[worker]
-                        for worker in range(4) if not done[worker]
-                    })
                     active = np.flatnonzero(~done)
-                    context = np.stack([
-                        contexts[int(worker)] for worker in active
-                    ]).astype(np.float32)
                     cutoff = (
                         None if args.residual_cutoff_position_m == 0.0
                         else args.residual_cutoff_position_m
                     )
                     actions, _logp, _values, policy = agent.act_for_deployment(
-                        observations[active], position_errors[active],
+                        agent.prepare_observations(
+                            observations[active], pool, worker_indices=active,
+                        ),
+                        position_errors[active],
                         residual_cutoff_position_m=cutoff,
-                        residual_safety_context=context,
+                        base_handoff_latched=(base_handoff_latched[active]
+                                              if args.residual_handoff_mode == "latched25" else None),
                     )
+                    base_handoff_latched[active] = policy["base_handoff_latched"]
                     results = pool.step_many(
                         {
                             int(worker): actions[index]
-                            for index, worker in enumerate(active)
-                        },
-                        base_clearance_changes={
-                            int(worker): context[index]
                             for index, worker in enumerate(active)
                         },
                     )
@@ -388,6 +389,7 @@ def main() -> None:
         "rejected_seed_count": len(rejected_seeds),
         "seed_base": args.seed,
         "residual_cutoff_position_m": args.residual_cutoff_position_m,
+        "residual_handoff_mode": args.residual_handoff_mode,
         "elapsed_s": perf_counter() - started,
         "by_variant": summarize(rows),
         "paired_evidence": {

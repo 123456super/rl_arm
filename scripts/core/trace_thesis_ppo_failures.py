@@ -11,8 +11,9 @@ import numpy as np
 import pybullet as p
 import torch
 
-from rl_risk_sac.algorithms.thesis_ppo import ThesisPPOAgent
+from rl_risk_sac.algorithms.thesis_ppo import ThesisPPOAgent, load_policy_for_evaluation
 from rl_risk_sac.envs.thesis_homotopy_env_reduced_observation import ThesisHomotopyEnv
+from rl_risk_sac.utils.frozen_base import add_frozen_base_arguments
 
 
 def contract() -> dict[str, object]:
@@ -29,6 +30,7 @@ def vector_fields(prefix: str, values: np.ndarray) -> dict[str, float]:
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--checkpoint", type=Path, required=True)
+    add_frozen_base_arguments(parser)
     parser.add_argument("--seeds", type=int, nargs="+", required=True)
     parser.add_argument("--device")
     parser.add_argument(
@@ -38,6 +40,10 @@ def main() -> None:
     parser.add_argument(
         "--base-only", action="store_true",
         help="Execute the frozen Base action while still recording the residual proposal.",
+    )
+    parser.add_argument(
+        "--residual-handoff-mode", choices=("latched25", "cutoff25"), default="latched25",
+        help="One-way Base handoff until episode reset, or historical reversible cutoff.",
     )
     parser.add_argument(
         "--residual-cutoff-position-m", type=float, default=0.025,
@@ -90,7 +96,8 @@ def main() -> None:
     agent = ThesisPPOAgent(
         int(env.observation_space.shape[0]), int(env.action_space.shape[0]), config
     )
-    agent.load_state_dict(payload["agent"])
+    load_policy_for_evaluation(agent, payload["agent"],
+        base_actor_checkpoint=args.base_actor_checkpoint, use_checkpoint_base=args.use_checkpoint_base)
     rows: list[dict[str, object]] = []
     try:
         original_collision_events = env._collision_events
@@ -100,6 +107,7 @@ def main() -> None:
             obstacle_position = env.obstacle_position.copy()
             goal_position = env.goal_position.copy()
             current_position_error = float(reset_info["goal_error_norm"])
+            base_handoff_latched = np.zeros(args.policy_batch_size, dtype=bool)
             cumulative_return = 0.0
             contact_seen = False
             id_to_link_name = {
@@ -133,18 +141,8 @@ def main() -> None:
                 )
                 q_before, qdot_before = env.robot.joint_state_exact()
                 policy_observations = np.repeat(
-                    observation[None, :], args.policy_batch_size, axis=0
-                )
-                base_action_query = agent.predict_base_actions(
-                    policy_observations
-                )[0]
-                residual_safety_context = env.residual_safety_context(
-                    base_action_query
-                )
-                policy_safety_context = np.repeat(
-                    residual_safety_context[None, :],
-                    args.policy_batch_size,
-                    axis=0,
+                    agent.prepare_observations(observation[None, :], env),
+                    args.policy_batch_size, axis=0,
                 )
                 actions, _logp, _values, policy = agent.act_for_deployment(
                     policy_observations,
@@ -154,8 +152,10 @@ def main() -> None:
                         dtype=np.float32,
                     ),
                     residual_cutoff_position_m=args.residual_cutoff_position_m,
-                    residual_safety_context=policy_safety_context,
+                    base_handoff_latched=(base_handoff_latched
+                                          if args.residual_handoff_mode == "latched25" else None),
                 )
+                base_handoff_latched = policy["base_handoff_latched"].copy()
                 policy_action = policy["policy_actions"][0].copy()
                 base_action = policy["base_actions"][0].copy()
                 residual_action = policy["residual_actions"][0].copy()
@@ -166,19 +166,16 @@ def main() -> None:
                     action = actions[0].copy()
                 next_observation, reward, _cost, terminated, truncated, info = env.step(
                     action,
-                    base_clearance_changes=residual_safety_context,
                 )
                 q_after, qdot_after = env.robot.joint_state_exact()
-                capsules = env.robot.capsule_model.states(
+                envelopes = env.robot.envelope_model.states(
                     env.robot_id, env.client_id
                 )
-                capsule_bottoms = np.asarray([
-                    min(float(capsule.start[2]), float(capsule.end[2]))
-                    - float(capsule.radius)
-                    - float(env.mounting_plane_height)
-                    for capsule in capsules
+                envelope_bottoms = np.asarray([
+                    envelope.lowest_z() - float(env.mounting_plane_height)
+                    for envelope in envelopes
                 ], dtype=np.float64)
-                lowest_capsule_index = int(np.argmin(capsule_bottoms))
+                lowest_envelope_index = int(np.argmin(envelope_bottoms))
                 cumulative_return += float(reward)
                 contact_seen |= bool(info["collision"])
                 current_position_error = float(info["next_rho_position"])
@@ -199,6 +196,9 @@ def main() -> None:
                     "environment_collision": bool(info["environment_collision"]),
                     "contact_seen": contact_seen,
                     "min_obstacle_clearance_m": float(info["d_min"]),
+                    "swept_min_clearance_m": float(
+                        info.get("swept_d_min", info["d_min"])
+                    ),
                     "min_self_clearance_m": float(info["self_d_min"]),
                     "action_abs_mean": float(np.mean(np.abs(action))),
                     "base_action_abs_mean": float(np.mean(np.abs(base_action))),
@@ -208,9 +208,10 @@ def main() -> None:
                         / max(np.linalg.norm(base_action), 1.0e-12)
                     ),
                     "residual_authority": residual_authority,
-                    "lowest_capsule": capsules[lowest_capsule_index].name,
-                    "lowest_capsule_bottom_m": float(
-                        capsule_bottoms[lowest_capsule_index]
+                    "base_handoff_latched": bool(base_handoff_latched[0]),
+                    "lowest_envelope": envelopes[lowest_envelope_index].name,
+                    "lowest_envelope_bottom_m": float(
+                        envelope_bottoms[lowest_envelope_index]
                     ),
                     "obstacle_contact_links": "|".join(
                         id_to_link_name.get(link_id, str(link_id))

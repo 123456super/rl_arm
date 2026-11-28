@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from functools import lru_cache
 
 import numpy as np
 
@@ -17,6 +18,18 @@ class JointMotionCommand:
     tcp_velocity_limited: bool
     tcp_linear_speed: float
     tcp_angular_speed: float
+
+
+@lru_cache(maxsize=32)
+def _blend_weights(dt: float, duration: float, updates: int) -> np.ndarray:
+    """Match command()'s scalar clock and polynomial rounding exactly."""
+    elapsed = 0.0
+    weights = np.empty((updates, 1), dtype=np.float64)
+    for index in range(updates):
+        elapsed = min(elapsed + dt, duration)
+        weights[index, 0] = BoundedJointMotionController._quintic_smoothstep(elapsed / duration)
+    weights.setflags(write=False)
+    return weights
 
 
 class BoundedJointMotionController:
@@ -245,12 +258,45 @@ class BoundedJointMotionController:
         try:
             if self.trajectory_smoothing_enabled:
                 self.begin_policy_step(position, target, dt * int(updates))
+                fast_position = self._predict_unlimited_blend(position, dt, int(updates))
+                if fast_position is not None:
+                    return fast_position
             for _ in range(int(updates)):
                 command = self.command(position, target, dt)
                 position += command.velocity.astype(np.float64) * dt
             return position
         finally:
             self._restore_state(state)
+
+    def _predict_unlimited_blend(
+        self, position: np.ndarray, dt: float, updates: int,
+    ) -> np.ndarray | None:
+        """Batch only blends proven not to activate the acceleration limiter.
+
+        Position feedback is latched by begin_policy_step() in smoothed mode.
+        Thus the candidate velocities do not depend on intermediate positions.
+        If ANY tick/joint needs acceleration clipping, the caller uses the
+        original sequential command() loop with the already prepared state.
+        """
+        velocity = np.clip(
+            self.blend_start_velocity
+            + _blend_weights(dt, self.quintic_blend_duration_s, updates)
+            * (self.blend_target_velocity - self.blend_start_velocity),
+            -self.velocity_limits, self.velocity_limits,
+        )
+        previous = np.concatenate((self.previous_velocity[None], velocity[:-1]), axis=0)
+        maximum_change = self.acceleration_limits * dt
+        if not (
+            np.all(velocity >= previous - maximum_change)
+            and np.all(velocity <= previous + maximum_change)
+        ):
+            return None
+        # command() exposes float32 velocities; preserve that rounding AND
+        # the original left-to-right accumulation starting at q, not sum(v)+q.
+        displacement = velocity.astype(np.float32).astype(np.float64) * dt
+        return np.cumsum(
+            np.concatenate((position[None], displacement), axis=0), axis=0,
+        )[-1]
 
     def _state_snapshot(self) -> tuple[np.ndarray, ...] | tuple:
         return (

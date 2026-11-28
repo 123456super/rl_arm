@@ -17,6 +17,10 @@ from rl_risk_sac.envs.thesis_obstacles import (
 class ObstacleSamplingError(RuntimeError):
     """Raised when no valid obstacle set exists for the sampled goal."""
 
+    def __init__(self, message: str, *, retry_contract: dict[str, Any] | None = None):
+        super().__init__(message)
+        self.retry_contract = {} if retry_contract is None else retry_contract
+
 
 _PHYSICAL_STATIC_LAYOUTS = {
     "grounded_path",
@@ -83,6 +87,18 @@ class StaticObstacleMixin:
     _COUNTERFACTUAL_VARIANTS = (
         "low_wide", "tall_narrow", "offset_left", "offset_right"
     )
+
+    def _nominal_path_is_blocked(
+        self, path_states: list[list[Any]], position: np.ndarray,
+        half_extents: np.ndarray, quaternion: np.ndarray,
+    ) -> bool:
+        """Equivalent to min(path clearances) <= threshold, without a full scan."""
+        return any(
+            self._minimum_obstacle_clearance_for(
+                envelopes, position, half_extents, quaternion
+            ) <= self.physical_path_clearance_max
+            for envelopes in path_states
+        )
 
     def configure_evaluation_low_overpass(
         self,
@@ -224,7 +240,7 @@ class StaticObstacleMixin:
             # The target pose has already been converted to an IK-valid goal
             # configuration.  Interpolate from reset to that configuration,
             # use FK to trace the tool centre, and place path-critical boxes
-            # only on this nominal end-effector trajectory.  Link capsules are
+            # only on this nominal end-effector trajectory.  Link envelopes are
             # retained separately for clearance checks and offset layouts.
             initial_q, initial_qdot = self.robot.joint_state_exact()
             path_states: list[list[Any]] = []
@@ -232,19 +248,19 @@ class StaticObstacleMixin:
                 self._set_joint_state(
                     initial_q + float(fraction) * (self.goal_joint_positions - initial_q)
                 )
-                path_states.append(self.robot.capsules())
+                path_states.append(self.robot.envelopes())
                 end_effector_position, _ = self.robot.end_effector_pose()
                 candidate = np.asarray(
                     end_effector_position, dtype=np.float32
                 ).copy()
                 blocking_candidates.append(candidate)
                 blocking_candidates_by_state.append([candidate])
-                for capsule in path_states[-1]:
+                for envelope in path_states[-1]:
                     secondary_link_candidates.extend((
-                        np.asarray(capsule.start, dtype=np.float32).copy(),
-                        np.asarray(capsule.end, dtype=np.float32).copy(),
+                        np.asarray(envelope.start, dtype=np.float32).copy(),
+                        np.asarray(envelope.end, dtype=np.float32).copy(),
                         np.asarray(
-                            0.5 * (capsule.start + capsule.end),
+                            0.5 * (envelope.start + envelope.end),
                             dtype=np.float32,
                         ).copy(),
                     ))
@@ -279,31 +295,30 @@ class StaticObstacleMixin:
                     )
                     low_overpass_candidates.append((position, yaw))
         initial_q, initial_qdot = self.robot.joint_state_exact()
-        initial_capsules = self.robot.capsules()
+        initial_envelopes = self.robot.envelopes()
         self._set_joint_state(self.goal_joint_positions)
-        goal_capsules = self.robot.capsules()
+        goal_envelopes = self.robot.envelopes()
         self._set_joint_state(initial_q, initial_qdot)
 
         if counterfactual_variant is not None:
             self._create_counterfactual_obstacle(
                 counterfactual_variant,
                 blocking_candidates,
-                initial_capsules,
-                goal_capsules,
+                initial_envelopes,
+                goal_envelopes,
                 sampling_started,
             )
             return
     
         # Dense multi-obstacle layouts occasionally need several complete-set
         # retries even though every individual proposal is valid.
-        # Physical single-obstacle layouts already contain a large, shuffled
-        # set of swept-link anchors. Rebuilding that same set 32 times only
-        # repeats expensive capsule queries; reset() can instead sample a new
-        # feasible goal when the current geometry admits no valid object.
+        # Reuse the FK path, but redraw dimensions/orientation and rebuild the
+        # full candidate lists after a failed set. One unlucky large/rotated
+        # box must not cause an otherwise feasible target to be discarded.
         set_attempts = (
-            (4 if static_obstacle_count > 1 else 1)
-            if layout == "physical_mixed"
-            else (1 if layout in _PHYSICAL_STATIC_LAYOUTS else 32)
+            self.obstacle_shape_sample_max_attempts
+            if layout == "physical_mixed" or layout in _PHYSICAL_STATIC_LAYOUTS
+            else 32
         )
         for _ in range(set_attempts):
             positions: list[np.ndarray] = []
@@ -414,7 +429,7 @@ class StaticObstacleMixin:
                 if grounded_layout and path_relevant_layout:
                     # Only swept-link points low enough to intersect this
                     # ground-supported box can possibly satisfy the path test.
-                    # Filtering them before capsule--OBB queries removes many
+                    # Filtering them before envelope--OBB queries removes many
                     # guaranteed rejections without changing accepted scenes.
                     candidate_height_limit = (
                         self.mounting_plane_height
@@ -498,7 +513,7 @@ class StaticObstacleMixin:
                             or (physical_layout and not path_relevant_layout)
                         ):
                             # Broad workspace sampling for non-path-critical
-                            # scenes. The common endpoint capsule checks below
+                            # scenes. The common endpoint envelope checks below
                             # guarantee clearance from both the initial and
                             # target robot configurations.
                             position = np.asarray(
@@ -670,7 +685,7 @@ class StaticObstacleMixin:
                     ):
                         continue
                     # Reject overlapping obstacle sets before the much more
-                    # expensive capsule--OBB endpoint/path queries. This is an
+                    # expensive envelope--OBB endpoint/path queries. This is an
                     # exact OBB test, so it changes only computation order,
                     # never the accepted scene distribution.
                     separated = all(
@@ -704,53 +719,50 @@ class StaticObstacleMixin:
                         path_envelope_half_extents if is_dynamic else half_extents
                     )
                     initial_distance = self._minimum_obstacle_clearance_for(
-                        initial_capsules,
+                        initial_envelopes,
                         query_position,
                         query_half_extents,
                         quaternion,
                     )
-                    endpoint_surface_clearance = (
-                        0.01 if low_overpass is not None
-                        else (
-                            0.01 if path_relevant_layout
-                            else self.obstacle_surface_clearance_min
-                        )
-                    )
-                    if initial_distance < endpoint_surface_clearance:
+                    # Every layout must leave the whole arm clear at both
+                    # endpoints, even if it deliberately blocks the path.
+                    # Obstacle-to-obstacle spacing is a different constraint.
+                    endpoint_surface_clearance = self.obstacle_endpoint_clearance_min
+                    if initial_distance <= endpoint_surface_clearance:
                         continue
                     goal_distance = self._minimum_obstacle_clearance_for(
-                        goal_capsules,
+                        goal_envelopes,
                         query_position,
                         query_half_extents,
                         quaternion,
                     )
-                    if goal_distance < endpoint_surface_clearance:
+                    if goal_distance <= endpoint_surface_clearance:
                         continue
                     if path_relevant_layout and not is_dynamic:
                         # This only states where the object is placed. It does
                         # not label or prescribe an over/side avoidance route.
-                        nominal_path_clearance = min(
-                            self._minimum_obstacle_clearance_for(
-                                capsules, position, half_extents, quaternion
-                            )
-                            for capsules in path_states
+                        # Only an existence predicate is needed: stop at the
+                        # first blocking pose without changing accepted scenes
+                        # or consuming any additional random samples.
+                        blocks_path = self._nominal_path_is_blocked(
+                            path_states, position, half_extents, quaternion,
                         )
-                        if nominal_path_clearance > self.physical_path_clearance_max:
+                        if not blocks_path:
                             continue
                     if (
                         layout == "path_offset"
                         and not is_dynamic
                         and not self.path_offset_min <= min(
                             self._minimum_obstacle_clearance_for(
-                                capsules, position, half_extents, quaternion
+                                envelopes, position, half_extents, quaternion
                             )
-                            for capsules in path_states
+                            for envelopes in path_states
                         ) <= self.path_offset_max
                     ):
                         continue
                     if (
-                        initial_distance >= endpoint_surface_clearance
-                        and goal_distance >= endpoint_surface_clearance
+                        initial_distance > endpoint_surface_clearance
+                        and goal_distance > endpoint_surface_clearance
                     ):
                         positions.append(position.copy())
                         velocities.append(velocity.copy())
@@ -855,8 +867,8 @@ class StaticObstacleMixin:
         self,
         variant: str,
         path: list[np.ndarray],
-        initial_capsules: list[Any],
-        goal_capsules: list[Any],
+        initial_envelopes: list[Any],
+        goal_envelopes: list[Any],
         sampling_started: float,
     ) -> None:
         """Place one of four paired, evaluation-only obstacle variants.
@@ -882,10 +894,9 @@ class StaticObstacleMixin:
         centre = (len(path) - 1) // 2
         anchor_order = sorted(range(1, len(path) - 1), key=lambda i: abs(i - centre))
         selected: dict[str, tuple[np.ndarray, np.ndarray, np.ndarray]] | None = None
-        # Counterfactual endpoints must be collision-free, but they need not
-        # inherit the training sampler's large scene-generation buffer.  That
-        # buffer would reject many valid tests and bias the retained goals.
-        endpoint_clearance = 0.01
+        # Evaluation-only shapes obey the same two-endpoint safety margin;
+        # they must not bypass the sampler's full-arm clearance contract.
+        endpoint_clearance = self.obstacle_endpoint_clearance_min
         for index in anchor_order:
             before = np.asarray(path[index - 1], dtype=np.float64)
             after = np.asarray(path[index + 1], dtype=np.float64)
@@ -917,13 +928,13 @@ class StaticObstacleMixin:
                     all_valid = False
                     break
                 if self._minimum_obstacle_clearance_for(
-                    initial_capsules, position, half_extents, quaternion
-                ) < endpoint_clearance:
+                    initial_envelopes, position, half_extents, quaternion
+                ) <= endpoint_clearance:
                     all_valid = False
                     break
                 if self._minimum_obstacle_clearance_for(
-                    goal_capsules, position, half_extents, quaternion
-                ) < endpoint_clearance:
+                    goal_envelopes, position, half_extents, quaternion
+                ) <= endpoint_clearance:
                     all_valid = False
                     break
                 quartet[name] = (position, half_extents, quaternion)

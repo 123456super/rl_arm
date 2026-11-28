@@ -19,6 +19,7 @@ import torch
 from torch.distributions import Normal, kl_divergence
 
 from rl_risk_sac.algorithms.thesis_ppo import PPONumericalError, ThesisPPOAgent, _cpu_copy
+from rl_risk_sac.tasks.s0_reaching import S0_OBSERVATION_DIM
 from rl_risk_sac.envs.parallel_thesis_env import ParallelThesisEnvPool
 from rl_risk_sac.tasks.reference_reaching import REFERENCE_PPO_OBSERVATION_DIM
 from rl_risk_sac.utils.config import load_config
@@ -116,10 +117,10 @@ def initial_gradient_probe(agent, batch, shuffle_seed):
         ratio = (agent._log_prob(obs, actions, scale) - old).exp()
         surrogate = torch.minimum(ratio*a, ratio.clamp(1-agent.clip_ratio, 1+agent.clip_ratio)*a)
         dist = agent._dist(obs)
-        entropy = Normal(dist.mean, dist.stddev * scale).entropy().sum(-1).mean()
+        entropy = agent._policy_entropy(obs, dist, scale)
         gradients.append(gradient(-surrogate.mean() - agent.entropy_coef * entropy))
     dist = agent._dist(obs)
-    entropy_gradient = gradient(-agent.entropy_coef * Normal(dist.mean, dist.stddev*scale).entropy().sum(-1).mean())
+    entropy_gradient = gradient(-agent.entropy_coef * agent._policy_entropy(obs, dist, scale))
     return dict(advantage_mean=float(advantages.mean()), advantage_std=float(advantages.std(unbiased=False)),
                 normalized_mean=float(normalized.mean()), normalized_std=float(normalized.std(unbiased=False)),
                 advantage_sign_flip_fraction=float(((advantages > 0) != (normalized > 0)).float().mean()),
@@ -152,9 +153,7 @@ def paired_update(config, state, batch, normalize, clip, shuffle_seed, directory
     seed_all(shuffle_seed)
     before_mean, before_std, before_values = distribution_and_value(agent, batch)
     actors = agent._actor_parameters()
-    critics = list(agent.value.parameters()) + list(
-        agent.value_obstacle_encoder.parameters()
-    )
+    critics = agent._value_parameters()
     before_actor = flat_parameters(actors).clone()
     before_critic = flat_parameters(critics).clone()
     gradient_records = {"actor": [], "critic": []}
@@ -233,7 +232,7 @@ def main():
         config["thesis"].update(simple_reaching_mode=True, blocking_obstacle_mode=False, stage="s0")
         config["thesis"]["reward"]["reward_mode"] = "reference_ppo"
         config["ppo"].update(epochs=10, minibatch_size=1024, target_kl=.02)
-        agent = ThesisPPOAgent(REFERENCE_PPO_OBSERVATION_DIM, 6, config)
+        agent = ThesisPPOAgent(S0_OBSERVATION_DIM, 6, config)
         source = "fresh initialization"
         if case == "reference_narrow_std_stress":
             source = "fresh mean/value weights with std forced to .035 rad; stress test, NOT a trained reference checkpoint"

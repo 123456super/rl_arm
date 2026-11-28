@@ -1,0 +1,446 @@
+                                                                                                                                                                  2024 lEEE 13th Data Driven Control and Learning Systems Conference
+                                                                                                                                                                  May 17-19, 2024, Kaifeng, China
+
+
+
+                                                                                                                                                                    Improved Residual Reinforcement Learning for Dynamic Obstacle
+                                                                                                                                                                                      Avoidance of Robotic Arm
+                                                                                                                                                                                                                         Zhenting Liu, Shan Liu
+                                                                                                                                                                                  State Key Laboratory of Industrial Control Technology, College of Control Science and Engineering
+                                                                                                                                                                                                            Zhejiang University, Hangzhou 310027, China
+                                                                                                                                                                                                           E-mail: liuzhenting@zju.edu.cn, sliu@zju.edu.cn
+
+                                                                                                                                                                    Abstract: This paper proposes an improved residual deep reinforcement learning method for robot arm dynamic obstacle
+                                                                                                                                                                    avoidance and position servo. The proposed method first simplifies the state space by constructing key points and pre-trains a
+                                                                                                                                                                    model capable of completing obstacle avoidance tasks using the simplified state. Then, when training with real state information,
+                                                                                                                                                                    a guiding network is used to help accumulate good samples, which improves the training efficiency. To overcome the
+                                                                                                                                                                    convergence difficulty of residual DQN in robot arm obstacle avoidance, this paper incorporates the action of the feedback
+2024 IEEE 13th Data Driven Control and Learning Systems Conference (DDCLS) | 979-8-3503-6167-4/24/$31.00 ©2024 IEEE | DOI: 10.1109/DDCLS61622.2024.10606847
+
+
+
+
+                                                                                                                                                                    controller into the action space and uses incremental reward values to evaluate the actions. Simulation results demonstrate that
+                                                                                                                                                                    the proposed method can effectively achieve robot arm dynamic obstacle avoidance and position servo.
+                                                                                                                                                                    Key Words: Robot arm, Deep reinforcement learning, Feedback controller, Guiding deep Q network, Dynamic obstacle
+                                                                                                                                                                    avoidance
+
+
+                                                                                                                                                                                                                                           improved potential field method [1]. While this method can
+                                                                                                                                                              1    Introduction                                                            achieve dynamic obstacle avoidance in certain scenarios, it
+                                                                                                                                                                 As research in robotics advances, an increasing number of                 suffers from the drawback of easily generating local minima,
+                                                                                                                                                              robots are being utilized in the realm of industrial                         necessitating the introduction of virtual obstacles or other
+                                                                                                                                                              automation. Among these, robotic arms, which have found                      algorithms to assist the robotic arm in escaping from these
+                                                                                                                                                              applications across various industrial settings, are                         minima. Han et al. proposed a method that calculates the
+                                                                                                                                                              particularly noteworthy. In factories, one can often observe                 minimum distance between obstacles and the robotic arm to
+                                                                                                                                                              numerous instances where robotic arms operate in tandem                      plan the obstacle avoidance path [2]. When the nearest
+                                                                                                                                                              with conveyor belts, both of which have become                               distance is less than the safety value, collision detection is
+                                                                                                                                                              indispensable components of automated production                             used to determine whether there are obstacles in the path
+                                                                                                                                                              workshops. The robotic arms undertake tasks such as                          planned by the robotic arm. If an obstacle is detected that
+                                                                                                                                                              loading and unloading, welding, and spraying, while the                      will collide with the robotic arm, the path is replanned until
+                                                                                                                                                              conveyor belts handle transportation along extended                          the task is completed. However, this method requires
+                                                                                                                                                              assembly lines. A crucial step in the operation of a robotic                 multiple path planning iterations, which places high
+                                                                                                                                                              arm, whether it is performing a pick-and-place task or                       demands on the real-time performance of the path planning
+                                                                                                                                                              otherwise, is the planning of a path from its initial position               algorithm. Hongyan Liu et al. proposed a method that
+                                                                                                                                                              to the target location. This path must circumvent any                        utilizes the complementary advantages of potential field and
+                                                                                                                                                              potential obstacles within the workspace, a process referred                 optimization based on quadratic programming to generate
+                                                                                                                                                              to as obstacle avoidance path planning for the robotic arm.                  collision-free trajectories in real time [3]. However, this
+                                                                                                                                                              When a robotic arm operates in an environment with a                         method requires offline planning of a relatively suitable
+                                                                                                                                                              conveyor belt, and the target object is not a workpiece on the               collision-free path before utilizing real-time environmental
+                                                                                                                                                              belt, the workpiece can also influence the arm’s obstacle                    information to optimize the trajectory for obstacle avoidance.
+                                                                                                                                                              avoidance path planning. For instance, when attempting to                    Rapidly Exploring Random Tree (RRT) has been widely
+                                                                                                                                                              pick up an object located at a significant distance on the                   used in robotic arm path planning [4]. However, existing
+                                                                                                                                                              conveyor belt, moving workpieces on the belt can become                      RRT algorithms have limitations in dynamic and
+                                                                                                                                                              dynamic obstacles in the arm’s obstacle avoidance planning.                  unstructured environments. To address this, Duguleina et al.
+                                                                                                                                                              Therefore, it is essential for the robotic arm to possess the                improved the RRT algorithm and applied it to dynamic
+                                                                                                                                                              capability to evade dynamic obstacles, necessitating the                     obstacle avoidance for robotic arms, achieving positive
+                                                                                                                                                              implementation of dynamic obstacle avoidance planning for                    results [5]. Their work highlights the ongoing research
+                                                                                                                                                              the robotic arm.                                                             efforts towards developing more robust and effective
+                                                                                                                                                                 Compared to mobile robots, robotic arm obstacle                           solutions for robotic arm obstacle avoidance in complex
+                                                                                                                                                              avoidance planning is significantly more challenging due to                  scenarios.
+                                                                                                                                                              the high coupling between their links, resulting in limited                     In dynamic environments, existing path planning methods,
+                                                                                                                                                              research in this area. To address the dynamic obstacle                       demanding extensive online computation and prior
+                                                                                                                                                              avoidance problem of real robotic arms, Xie Long proposed                    knowledge, struggle to adapt to real-time changes,
+                                                                                                                                                              a dynamic obstacle avoidance planning method based on an                     especially in complex settings. Deep reinforcement learning
+                                                                                                                                                                                                                                           (DRL) offers a promising alternative, tackling challenging
+
+                                                                                                                                                                *
+                                                                                                                                                                 This work is supported by the Open Research Project of the State Key
+                                                                                                                                                              Laboratory of Industrial Control Technology, Zhejiang University, China
+                                                                                                                                                              (No.ICT2023B49).
+
+
+                                                                                                                                                              979-8-3503-6167-4/24/$31.00 ©2024 IEEE                                                                                            DDCLS'24
+                                                                                                                                                                  Authorized licensed use limited to: SHANGHAI UNIVERSITY. Downloaded1941
+                                                                                                                                                                                                                                      on November 04,2026 at 14:24:51 UTC from IEEE Xplore. Restrictions apply.
+tasks traditionally difficult for conventional methods.                      reward that can be obtained by taking an action at a given
+Several DRL solutions have been proposed for dynamic                         time in a given state. The environment will provide feedback
+obstacle avoidance. Y. Long and H. He successfully applied                   to the agent's actions in the form of rewards, so the main idea
+Deep Q Network (DQN) to mobile robot navigation [6]. S.                      of the algorithm is to construct a Q-table to store the Q-
+Xiaoxian et al. developed a DRL-based obstacle avoidance                     values for all possible state-action pairs. The agent then
+algorithm for mobile robots considering obstacle                             selects the action that has the highest Q-value for the current
+interactions [7]. In the aerial realm, C. Sampedro et al.                    state. The initial values in the Q-table are randomly
+proposed a DDPG-based visual servo controller for multi-                     generated. Through continuous interaction with the
+rotor UAVs [8]. DRL holds significant potential for robotic                  environment, the agent explores the environment using a
+arm obstacle avoidance as well. Chen P. et al. introduced a                  policy and can obtain the reward values for taking different
+DRL method using Soft Actor-Critic (SAC) for robot arm                       actions in many states. The data obtained from these
+path planning, incorporating a combined reward function for                  interactions is used to update the values in the Q-table, as
+obstacle avoidance and target approximation [9]. They                        shown in (1).
+further adopted prioritized experience replay (PER) to                           𝑄𝑄𝑛𝑛𝑛𝑛𝑛𝑛 (𝑠𝑠, 𝑎𝑎) = 𝑄𝑄(𝑠𝑠, 𝑎𝑎) + 𝛼𝛼 �𝑟𝑟 + 𝛾𝛾 max 𝑄𝑄(𝑠𝑠 ′ , 𝑎𝑎′ ) − 𝑄𝑄(𝑠𝑠, 𝑎𝑎)� (1)
+                                                                                                                               ′
+improve sample utilization. However, their method's                                                                             𝑎𝑎
+                                                                             𝛼𝛼 is learning rate, 𝛾𝛾 is discount factor and 𝑠𝑠 ′ is the next state.
+reliance on AABB bounding boxes, overly conservative for
+                                                                                 DQN is a reinforcement learning algorithm that uses deep
+non-cuboid objects, might limit flexibility in tight spaces.
+                                                                             learning to approximate the Q-function. It is typically used
+Another approach by T. Johannink et al. combines
+                                                                             in discrete action spaces. DQN uses a neural network to
+traditional feedback control with DRL through residual
+                                                                             replace the Q-table in Q-learning, and then selects the action
+reinforcement learning for assembly tasks [10]. This offers
+                                                                             that can obtain the maximum reward based on the Q-value
+advantages when traditional control aligns with task
+                                                                             output by the neural network. There are two neural networks
+requirements, but increases training difficulty when they
+                                                                             with the same structure in the DQN algorithm: the prediction
+contradict.
+                                                                             network and the target network. The prediction network is
+   This paper proposes a dynamic obstacle avoidance
+                                                                             used to output the Q-values of all actions corresponding to a
+method based on Deep Q-Network (DQN) for a rigid robotic
+                                                                             state, and this is used as the basis for selecting actions. The
+arm with six degrees of freedom. The state description of the
+                                                                             target network is used to assist the training of the prediction
+robotic arm and the environment is simplified by using the
+                                                                             network, and produces a target function as shown in (2).
+keypoint method. Under this state description, a collision
+                                                                                             𝑇𝑇𝑇𝑇𝑇𝑇𝑇𝑇𝑇𝑇𝑇𝑇 𝑄𝑄 = 𝑟𝑟 + 𝛾𝛾 max 𝑄𝑄(𝑠𝑠 ′ , 𝑎𝑎′ ; 𝜃𝜃 − ) (2)
+detection method for the deep reinforcement learning                                                                    ′  𝑎𝑎
+algorithm is defined, and a phased incremental reward value                  𝑎𝑎′ represents the action taken in the next state, and 𝜃𝜃 −
+calculation method is used. A heterogeneous Guiding Deep                     represents the parameters of the target network. Based on the
+Q Network (GDQN) is employed to help the actual network                      𝑇𝑇𝑇𝑇𝑇𝑇𝑇𝑇𝑇𝑇𝑇𝑇 𝑄𝑄, the loss function can be obtained as shown in (3).
+maintain a sufficient proportion of samples during training.                                    𝐿𝐿𝐿𝐿𝐿𝐿𝐿𝐿(𝜃𝜃) = [𝑇𝑇𝑇𝑇𝑇𝑇𝑇𝑇𝑇𝑇𝑇𝑇 𝑄𝑄 − 𝑄𝑄(𝑠𝑠, 𝑎𝑎; 𝜃𝜃)]2 (3)
+Meanwhile, to prevent the robotic arm from making too                           The DQN algorithm uses the loss function to update the
+many bad and meaningless explorations during the                             parameters of the prediction network using gradient descent.
+environmental exploration stage, a traditional feedback                      The target network is then updated based on the prediction
+control algorithm designed by humans is combined with                        network.
+GDQN to help accumulate good experience and accelerate                       2.3     Guiding Deep Q Network (GDQN)
+training. After training with the proposed method, the neural
+network can output the next operation strategy in real time                     DQN randomly explores the environment in the early
+according to the current state of the robotic arm and the                    stages of training and stores the experience samples
+environment to avoid dynamic obstacles and reach the target                  generated during exploration in an experience pool, which is
+position.                                                                    used to randomly extract samples for training in the later
+                                                                             stages. However, random exploration can generate many
+2     Algorithm Principle                                                    low-quality policies, which can lead to poor training results.
+                                                                             To address this issue, some people have proposed the
+2.1    Reinforcement Learning                                                Demonstrational DQN [12], which prepares an experience
+   In a Markov decision process, an agent takes actions in a                 pool containing correct experience and samples a certain
+state at each time step, receives rewards, and                               amount of experience from the pool in subsequent training,
+probabilistically transitions to the next state based on the                 which is merged with random experience for network
+environment. Reinforcement learning refers to learning the                   training. However, this method has high requirements for
+mapping from environment states to actions. The agent                        sample collection, and it is difficult to obtain a certain
+learns the optimal policy by interacting with the                            amount of correct experience in complex environments.
+environment through actions, receiving new state and                         Others have proposed the Double Experience Pool [13],
+reward information from the environment, and learning from                   which divides the samples generated by the agent's
+these interactions and their outcomes. The goal is to                        interaction with the environment into good and bad samples,
+maximize the expected return that the agent receives from                    and stores them in two separate experience pools. During
+the environment.[11]                                                         training, samples are drawn from the two pools in a certain
+                                                                             proportion. However, since the update speeds of the two
+2.2    Deep Q Network (DQN)                                                  experience pools cannot be synchronized, it is usually
+   Q-learning is a value-based reinforcement learning                        difficult to maintain a fixed sample ratio.
+algorithm. The Q in the algorithm represents the expected
+
+
+                                                                                                                                             DDCLS'24
+    Authorized licensed use limited to: SHANGHAI UNIVERSITY. Downloaded1942
+                                                                        on November 04,2026 at 14:24:51 UTC from IEEE Xplore. Restrictions apply.
+   To address the aforementioned issues, this paper proposes                     disadvantageous. At the same time, since the actions in the
+to pre-train a guiding network before the actual network                         DQN algorithm are discrete, the proportional control
+training in practical applications. The guiding network helps                    coefficient of the feedback controller needs to be carefully
+the actual network obtain high-quality samples in the early                      considered in residual reinforcement learning.
+stage of training. To make the guiding network easier to                            G. Wang et al. used the critic network to evaluate the
+converge, redundant state information can be used in the                         output signal of the base controller in the DDPG algorithm,
+guiding network, and the network structure can be simplified.                    thereby learning the grabbing and placing tasks of the
+In this article, key points are used to describe the robotic arm                 robotic arm while only setting sparse rewards[14]. Therefore,
+instead of joint angles. Although in fact joint angles can infer                 the actions of the feedback controller are also added into the
+the coordinates of key points, using key points directly as                      action space. The network is used to evaluate the quality of
+states can be more conducive to calculations and the                             the actions and select the action with the highest evaluation.
+identification of obstacles and target points. distance, can                     This action may come from the policy network itself, or it
+converge better. When the guiding network has basically                          may come from the feedback controller. First, the feedback
+achieved its function but there are still some defects in a                      controller is combined with the guiding network to help with
+small number of actions, the reward function can be adjusted                     training, as shown in Figure 1.
+in the actual network to train a better action selection
+strategy. The pseudo-code of the algorithm is shown in
+Table 1.
+                      Table 1: Pseudocode of GDQN
+ Input: Q network 𝑄𝑄(𝑠𝑠, 𝑎𝑎|𝜃𝜃 𝑄𝑄 ), learnd guiding Q network
+ 𝑄𝑄𝑔𝑔 (𝑠𝑠, 𝑎𝑎|𝜃𝜃 𝑄𝑄𝑔𝑔 ), target network 𝑄𝑄′ and 𝑄𝑄𝑔𝑔 ′ , feedback controllers:
+ 𝜇𝜇1 (𝑠𝑠), 𝜇𝜇2 (𝑠𝑠), replay buffer 𝑅𝑅
+ Output: learnd policy 𝑄𝑄(𝑠𝑠, 𝑎𝑎|𝜃𝜃 𝑄𝑄 )
+ 1:        Initialize 𝜀𝜀 = 0.5, 𝜀𝜀𝑔𝑔 = 0.7;
+ 2:        for 𝑒𝑒𝑒𝑒𝑒𝑒𝑒𝑒𝑒𝑒𝑒𝑒𝑒𝑒 = 1, 𝑀𝑀 do
+ 3:          Get initial observation 𝑠𝑠1 ;                                                     Fig. 1: DQN with feedback controller
+ 4:          for 𝑘𝑘 = 1, 𝐾𝐾 do
+ 5:           if 𝑟𝑟𝑟𝑟𝑟𝑟𝑟𝑟𝑟𝑟𝑟𝑟(0,1) < 𝜀𝜀𝑔𝑔 then
+                                                                                 3.1   State Space
+ 6:              if 𝑟𝑟𝑟𝑟𝑟𝑟𝑟𝑟𝑟𝑟𝑟𝑟(0,1) < 𝜀𝜀 then
+ 7:                Get random 𝑎𝑎𝑡𝑡 ;
+ 8:              else                                                            3.1.1 Guiding Network State Space
+ 9:                𝑎𝑎𝑡𝑡 = max 𝑄𝑄𝑔𝑔 (𝑠𝑠, 𝑎𝑎|𝜃𝜃 𝑄𝑄𝑔𝑔 );                               To facilitate the training of the guiding network, this paper
+                          𝑎𝑎
+ 10:       else                                                                  uses key points to describe the spatial positions of the robot
+ 11:        𝑎𝑎𝑡𝑡 = max 𝑄𝑄(𝑠𝑠, 𝑎𝑎|𝜃𝜃 𝑄𝑄 );                                        arm, obstacles, and targets. The number of key points should
+                     𝑎𝑎
+ 12:        Execute action 𝑎𝑎𝑡𝑡 , observe reward 𝑟𝑟𝑡𝑡 and next state             be as small as possible, but the sphere with these key points
+        𝑠𝑠𝑡𝑡+1 ;                                                                 as centers should be sufficient to envelop the object. This
+ 13:        Store transition (𝑠𝑠𝑡𝑡 , 𝑎𝑎𝑡𝑡 , 𝑟𝑟𝑡𝑡 , 𝑠𝑠𝑡𝑡+1 ) in 𝑅𝑅;               can more accurately describe the object state without
+ 14:        Sample a random minibatch of N transitions                           occupying too much feasible space. The overall distribution
+        (𝑠𝑠𝑡𝑡 , 𝑎𝑎𝑡𝑡 , 𝑟𝑟𝑡𝑡 , 𝑠𝑠𝑡𝑡+1 ) from 𝑅𝑅;                                  of key points is shown in Figure 2.
+ 15:        Get 𝑦𝑦𝑡𝑡 according to Equation (2);
+ 16:        Update 𝑄𝑄(𝑠𝑠, 𝑎𝑎|𝜃𝜃 𝑄𝑄 ) according to Equation (3);
+ 17:        Update the target network 𝑄𝑄′ ;
+
+3      Methods
+   In general, the actions taken by the robot arm to avoid
+obstacles will cause it to move away from the target. In RL,
+if no constraints are imposed on the exploration of the robot
+arm, it is very likely that the robot arm will exceed the safe
+workspace. Therefore, in position servo, a human-designed
+feedback controller is added to the robot arm. In this paper,
+based on the distance error between the end effector and the
+target, proportional control is used to enable the robot arm
+to approach the target, rather than exploring meaninglessly                       Fig. 2: Distribution of key points for robot, obstacles and target
+in the environment.
+   In residual reinforcement learning, the actions output by                        Let the key point on the robot be 𝑝𝑝𝑟𝑟𝑖𝑖 (𝑖𝑖 = 1,2, ⋯ ,10), the
+the feedback controller and the actions output by the policy                     key point on the end effector be 𝑝𝑝𝑒𝑒 , the key point on the
+network are usually directly added to obtain the final action.
+                                                                                 obstacle be 𝑝𝑝𝑜𝑜𝑗𝑗 (𝑗𝑗 = 1,2, ⋯ ,5) , and the key point on the
+However, in this paper, the task of the robot arm is dynamic
+obstacle avoidance and position servo. The actions taken                         target be 𝑝𝑝𝑡𝑡 . The coordinates of each point in the base
+during obstacle avoidance are actually contradictory to the                      coordinate are:
+actions of the feedback controller. If the residual
+reinforcement learning method is directly used, it will be
+
+
+                                                                                                                                    DDCLS'24
+    Authorized licensed use limited to: SHANGHAI UNIVERSITY. Downloaded1943
+                                                                        on November 04,2026 at 14:24:51 UTC from IEEE Xplore. Restrictions apply.
+                                                                                                                                                            2
+                           𝑝𝑝𝑟𝑟𝑖𝑖 = �𝑥𝑥𝑟𝑟𝑖𝑖 , 𝑦𝑦𝑟𝑟𝑖𝑖 , 𝑧𝑧𝑟𝑟𝑖𝑖 �                                                                               𝐾𝐾
+                                                                                                       𝑅𝑅𝑜𝑜𝑜𝑜𝑜𝑜 = ∑10    5
+                                                                                                                   𝑖𝑖=1 ∑𝑗𝑗=1 �𝑚𝑚𝑚𝑚𝑚𝑚�𝑙𝑙 −𝐾𝐾,𝑐𝑐 ��
+                                                                                                                                         𝑜𝑜
+                                                                                                                                                                         (7)
+                                                                                                                                              𝑖𝑖𝑖𝑖     𝑜𝑜
+                          𝑝𝑝𝑜𝑜𝑗𝑗 = �𝑥𝑥𝑜𝑜𝑗𝑗 , 𝑦𝑦𝑜𝑜𝑗𝑗 , 𝑧𝑧𝑜𝑜𝑗𝑗 �       (4)    where 𝐾𝐾𝑜𝑜 and 𝐾𝐾 are constants, and 𝑐𝑐𝑜𝑜 is a constant which is
+                             𝑝𝑝𝑡𝑡 = [𝑥𝑥𝑡𝑡 , 𝑦𝑦𝑡𝑡 , 𝑧𝑧𝑡𝑡 ]                   used to prevent the denominator from being zero.
+                             𝑝𝑝𝑒𝑒 = [𝑥𝑥𝑒𝑒 , 𝑦𝑦𝑒𝑒 , 𝑧𝑧𝑒𝑒 ]                       The Euclidean distance between the end effector key point
+combine the coordinates of the above key points as the state                𝑝𝑝𝑒𝑒 and the target key point 𝑝𝑝𝑡𝑡 is denoted by 𝑙𝑙𝑡𝑡𝑡𝑡𝑡𝑡 , and the
+space:                                                                      reward function related to the target is constructed as follows:
+                                    𝑠𝑠 = [𝑠𝑠𝑟𝑟 , 𝑠𝑠𝑜𝑜 , 𝑠𝑠𝑡𝑡 , 𝑠𝑠𝑒𝑒 ] (5)                                     𝐾𝐾
+                                                                                         𝑅𝑅𝑡𝑡𝑡𝑡𝑡𝑡 = 𝑚𝑚𝑚𝑚𝑚𝑚(𝑙𝑙 𝑡𝑡,𝑙𝑙 )+𝑐𝑐 − ℎ𝑡𝑡 𝑚𝑚𝑚𝑚𝑚𝑚(𝑙𝑙𝑡𝑡𝑡𝑡𝑡𝑡 , 𝑙𝑙𝑠𝑠𝑠𝑠𝑠𝑠 ) (8)
+where 𝑠𝑠𝑟𝑟 , 𝑠𝑠𝑜𝑜 , 𝑠𝑠𝑡𝑡 , 𝑠𝑠𝑒𝑒 are the coordinate vectors of key points                                         𝑡𝑡𝑡𝑡𝑡𝑡 𝑠𝑠𝑠𝑠𝑠𝑠   𝑡𝑡
+
+on the robot, obstacle, target and end effector respectively.               where 𝐾𝐾𝑡𝑡 , ℎ𝑡𝑡 , and 𝑐𝑐𝑡𝑡 are constants, and 𝑙𝑙𝑠𝑠𝑠𝑠𝑠𝑠 is the distance
+                                                                            threshold for determining whether the end effector key point
+3.1.2 Actual Network State Space                                            has reached the target point. Within this threshold, it means
+   In fact, the positions of 𝑝𝑝𝑟𝑟𝑖𝑖 and 𝑝𝑝𝑒𝑒 can be represented by          that the target position has been reached, and the reward
+                                                                            value does not need to be calculated based on 𝑙𝑙𝑡𝑡𝑡𝑡𝑡𝑡 , but is
+the joint angles of the robot arm due to the coupling
+relationship between the links. Meanwhile, the key points of                calculated based on 𝑙𝑙𝑠𝑠𝑠𝑠𝑠𝑠 .
+the obstacle are evenly distributed on the axis of the obstacle,               Equations (7) and (8) together constitute the reward value
+so the positions of 𝑝𝑝𝑜𝑜𝑗𝑗 can be determined by the base                    of the current state.
+                                                                                                     𝑅𝑅𝑠𝑠𝑠𝑠𝑠𝑠𝑠𝑠𝑠𝑠 = 𝑅𝑅𝑜𝑜𝑜𝑜𝑜𝑜 + 𝑅𝑅𝑡𝑡𝑡𝑡𝑡𝑡         (9)
+coordinate and height of the obstacle. Therefore, the joint                    In addition to the above dense rewards, there is also a
+angles of the robot arm, the base coordinate and height of                  sparse reward value that is used to reward when the robotic
+the obstacle are used to replace the above key point                        arm reaches the target position and does not collide with
+coordinates.                                                                obstacles.
+                       𝑠𝑠𝑟𝑟𝑟𝑟𝑟𝑟𝑟𝑟 = [Θ, 𝑝𝑝𝑜𝑜 , 𝑝𝑝𝑡𝑡 , ℎ𝑜𝑜 ]     (6)                              𝑅𝑅      𝑖𝑖𝑖𝑖 𝑙𝑙𝑡𝑡𝑡𝑡𝑡𝑡 < 𝑙𝑙𝑠𝑠𝑠𝑠𝑠𝑠 𝑎𝑎𝑎𝑎𝑎𝑎 𝑚𝑚𝑚𝑚𝑚𝑚�𝑙𝑙𝑖𝑖𝑖𝑖 � > 𝑙𝑙𝑠𝑠𝑠𝑠𝑠𝑠𝑠𝑠
+where Θ = [𝜃𝜃1 , 𝜃𝜃2 , ⋯ , 𝜃𝜃6 ] represents the joint angle of the                   𝑅𝑅𝑠𝑠𝑠𝑠𝑠𝑠 = � 𝑠𝑠                                                                    (10)
+                                                                                                  0                                 𝑒𝑒𝑒𝑒𝑒𝑒𝑒𝑒
+robot, 𝑝𝑝𝑜𝑜 is the coordinate of the obstacle base point, ℎ𝑜𝑜 is               Since some actions have the same movement direction but
+the height of the obstacle, and 𝑝𝑝𝑡𝑡 is still the coordinate of the         slightly different distances, incremental reward values need
+target key point.                                                           to be used to evaluate the merits of each action. Assume that
+                                                                                                                                       𝑡𝑡
+3.2 Action Space                                                            the state reward value at time 𝑡𝑡 is 𝑅𝑅𝑠𝑠𝑠𝑠𝑠𝑠𝑠𝑠𝑠𝑠                   , and the state
+                                                                                                                                                         𝑡𝑡+1
+                                                                            reward value at time 𝑡𝑡 + 1 after taking action 𝑎𝑎 is 𝑅𝑅𝑠𝑠𝑠𝑠𝑠𝑠𝑠𝑠𝑠𝑠                ,
+3.2.1 Q Network Actions                                                     then the reward value 𝑅𝑅 obtained by this action is:
+                                                                                                           𝑡𝑡+1
+                                                                                                    𝑅𝑅 = 𝑅𝑅𝑠𝑠𝑠𝑠𝑠𝑠𝑠𝑠𝑠𝑠     𝑡𝑡
+                                                                                                                      − 𝑅𝑅𝑠𝑠𝑠𝑠𝑠𝑠𝑠𝑠𝑠𝑠 + 𝑅𝑅𝑠𝑠𝑠𝑠𝑠𝑠            (11)
+   The action space is selected as the fixed-step translation                  In addition, when the robotic arm exceeds the working
+motion of the robot arm end effector in the Cartesian space                 space or collides with an obstacle, a large negative reward
+along the X, Y, and Z axes and a keep-still action, with a                  value 𝑅𝑅𝑓𝑓𝑓𝑓𝑓𝑓𝑓𝑓 will be given instead of Equation (11).
+total of 7 dimensions.
+                                                                            4     Experiments
+3.2.2 Feedback controller Actions
+                                                                               We first combines the feedback controller in the guiding
+   In this paper, two feedback controllers are set, one with                network and uses the method shown in Figure 1 for training
+high precision but small step length and the other with low                 to obtain the guiding network 𝑄𝑄𝑔𝑔 (𝑠𝑠, 𝑎𝑎|𝜃𝜃 𝑄𝑄𝑔𝑔 ), and then uses
+precision but large step length. The proportional coefficients
+                                                                            Algorithm 1 when training the actual network.
+are 0.05 and 0.2 respectively. The robot arm will randomly
+select a controller from the two controllers to output the                  4.1    Guiding Network
+control signal. The feedback controllers are all 3-
+                                                                              We present a simulation experiment conducted in
+dimensional, representing the translation motion along the X,
+                                                                            CoppeliaSim using a UR3 robot. The objective of the robotic
+Y, and Z axes respectively. Therefore, the action space has
+                                                                            arm is to approach a small square in front of it while
+a total of 13 dimensions. The robot arm will select an action
+                                                                            avoiding dynamic obstacles on a conveyor belt. In this
+from the feedback controllers with a probability of 𝜀𝜀𝑓𝑓 . As the
+                                                                            environment, the conveyor belt continuously carries
+number of training steps increases, 𝜀𝜀𝑓𝑓 will decrease by 𝛾𝛾                obstacles along the positive Y-axis, as shown in Figure 3.
+each time. Meanwhile, the robot arm also has a probability
+of 1 − 𝜀𝜀𝑓𝑓 to select an action with the highest Q-value from
+the 13 actions, as shown in Figure 1.
+3.3   Reward Function
+      The reward mainly includes two parts: the reward related
+to the distance between the robot arm and the obstacle and
+the reward related to the distance between the end of the
+robot and the target.
+      The Euclidean distance between each key point 𝑝𝑝𝑟𝑟𝑖𝑖 of the
+robot arm and the key point 𝑝𝑝𝑜𝑜𝑗𝑗 of the obstacle is denoted by
+𝑙𝑙𝑖𝑖𝑖𝑖 , and the reward function related to the obstacle is
+constructed as follows:
+                                                                                            Fig. 3: Simulation training environment
+
+
+                                                                                                                                                       DDCLS'24
+   Authorized licensed use limited to: SHANGHAI UNIVERSITY. Downloaded1944
+                                                                       on November 04,2026 at 14:24:51 UTC from IEEE Xplore. Restrictions apply.
+   The guiding network adopts the DQN algorithm with an
+𝜀𝜀 − 𝑔𝑔𝑔𝑔𝑔𝑔𝑔𝑔𝑔𝑔𝑔𝑔 strategy to explore the environment. The initial
+value of 𝜀𝜀 is set to 0.5. After 200 episodes, 𝜀𝜀 is multiplied by
+a decay factor of 0.9 every 10 episodes. The learning rate,
+initially set to 0.0007, is also multiplied by a decay factor of                        (a)                    (b)                   (c)
+0.99. As shown in Figure 4, the number of successful steps
+increases overall with the increase in training episodes.
+Although the feedback controller helps the robot approach
+the target quickly, it cannot avoid obstacles and collides
+before reaching the target position. When the robot collides,
+the training starts from a new episode, resulting in a low                              (d)                   (e)                    (f)
+number of successful steps. The blue line shows the training                      Fig. 6: An obstacle avoidance process of guiding network
+result with the feedback controller, and the red line shows
+the training result without the feedback controller. As can be
+seen from the figure, the feedback controller can help the                  4.2    Actual Network
+agent converge quickly.                                                         The actual network and the guiding network are trained in
+                                                                            the same simulation environment, and the guiding network
+                                                                            is used to accumulate good samples.
+                                                                                The GDQN also adopts the 𝜀𝜀 − 𝑔𝑔𝑔𝑔𝑔𝑔𝑔𝑔𝑔𝑔𝑔𝑔 strategy, but this
+                                                                            time it no longer needs a random strategy. Since the guiding
+                                                                            network has already trained out good samples, there is a 1 −
+                                                                            𝜀𝜀 probability of selecting the action with the largest Q-value
+                                                                            in the actual network output, and a 𝜀𝜀 probability of selecting
+                                                                            the action with the largest Q-value in the guiding network
+                                                                            output. The initial value of 𝜀𝜀 is 0.7. When the experience
+                                                                            pool is full, the training starts, and 𝜀𝜀 is set to 0.5. After 300
+                                                                            episodes, 𝜀𝜀 is multiplied by a decay factor of 0.97 every 20
+                                                                            episodes. The learning rate still adopts the variable learning
+                                                                            rate method, with an initial value of 0.004. After 300
+                                                                            episodes, the learning rate is multiplied by a decay factor of
+Fig. 4: The number of successful steps for each episode in guiding          0.99 every 20 episodes.
+                        network training                                        When the network structure, reward function, and
+                                                                            hyperparameters are the same, the GDQN is compared with
+     The test results after training are shown in Figure 5, where           the DQN, as shown in Figures 7. We can see that the DQN
+the red line represents the minimum distance to the obstacle                has not learned how to complete this task.
+(𝑙𝑙𝑜𝑜𝑜𝑜𝑜𝑜 ) and the green line represents the distance to the target
+position (𝑙𝑙𝑡𝑡𝑡𝑡𝑡𝑡 ). When the obstacle approaches, the robot arm
+will move away from the target position to avoid the obstacle,
+and when the obstacle moves away, the robot arm will return
+to the target position. The whole obstacle avoidance process
+is shown in Figure 6.
+
+
+
+
+                                                                             Fig. 7: The number of successful steps for each episode in actual
+                                                                                                    network training
+
+                                                                               The test results after training are shown in Figure 8.
+                                                                            Comparing Figure 5 and Figure 8, it can be seen that in
+                                                                            guiding network, when the obstacle approaches, the obstacle
+   Fig. 5: Changes of 𝑙𝑙𝑡𝑡𝑡𝑡𝑡𝑡 and 𝑙𝑙𝑜𝑜𝑜𝑜𝑜𝑜 in the guiding network during   avoidance actions of the robot arm have obvious oscillations,
+                              the test round                                and the distance from the target object is also farther, and
+                                                                            these issues are all improved in actual network. The whole
+                                                                            obstacle avoidance process is shown in Figure 9.
+
+
+
+
+                                                                                                                                 DDCLS'24
+   Authorized licensed use limited to: SHANGHAI UNIVERSITY. Downloaded1945
+                                                                       on November 04,2026 at 14:24:51 UTC from IEEE Xplore. Restrictions apply.
+                                                                             values to evaluate the pros and cons of taking each action,
+                                                                             and it can be used to correctly select actions. Finally, the
+                                                                             feasibility of this method is verified in simulation.
+                                                                             References
+                                                                             [1]  Xie L, Liu S, Dynamic obstacle-avoiding motion planning for
+                                                                                  manipulator based on improved artificial potencial field,
+                                                                                  Control Theory & Applications, 35(9):1230-1249, 2018.
+                                                                             [2] Han D, Nie H, Chen J, et al. Dynamic obstacle avoidance for
+                                                                                  manipulators using distance calculation and discrete
+                                                                                  detection[J].       Robotics      and     Computer-Integrated
+                                                                                  Manufacturing, 2018, 49: 98–104.
+                                                                             [3] Chen P, Pei J, Lu W, et al. A deep reinforcement learning
+                                                                                  based method for real-time path planning and dynamic
+                                                                                  obstacle avoidance[J].Neurocomputing, 2022, 497: 64–75.
+                                                                             [4] Kuffner J J, LaValle S M. RRT-connect: An efficient
+     Fig. 8: Changes of 𝑙𝑙𝑡𝑡𝑡𝑡𝑡𝑡 and 𝑙𝑙𝑜𝑜𝑜𝑜𝑜𝑜 in the actual network during        approach to single-query path planning[C]//Proceedings 2000
+                               the test round                                     ICRA. Millennium Conference. IEEE International
+                                                                                  Conference on Robotics and Automation. Symposia
+                                                                                  Proceedings. IEEE, 2000, 2: 995-1001.
+                                                                             [5] Duguleana M, Barbuceanu F G, Teirelbar A, et al. Obstacle
+                                                                                  avoidance of redundant manipulators using neural networks
+                                                                                  based reinforcement learning[J]. Robotics and Computer-
+                                                                                  Integrated Manufacturing, 2012, 28(2): 132-146.
+              (a)                     (b)                     (c)            [6] Long Y, He H. Robot path planning based on deep
+                                                                                  reinforcement learning[C]//2020 IEEE Conference on
+                                                                                  Telecommunications, Optics and Computer Science (TOCS).
+                                                                                  IEEE, 2020: 151-154.
+                                                                             [7] Xiaoxian SUN, Chenpeng YAO, Haoran Z, et al. Obstacle
+                                                                                  Avoidance Algorithm for Mobile Robot Based on Deep
+              (d)                    (e)                      (f)                 Reinforcement Learning in Dynamic Environments[C]//2020
+                                                                                  IEEE 16th International Conference on Control &
+    Fig. 9: An obstacle avoidance process of actual network
+                                                                                  Automation (ICCA). IEEE, 2020: 366-372.
+                                                                             [8] Sampedro C, Rodriguez-Ramos A, Gil I, et al. Image-based
+5    Conclusions                                                                  visual servoing controller for multirotor aerial robots using
+                                                                                  deep        reinforcement      learning[C]//2018   IEEE/RSJ
+   This paper proposes an improved residual deep                                  International Conference on Intelligent Robots and Systems
+reinforcement learning method for dynamic obstacle                                (IROS). IEEE, 2018: 979-986.
+avoidance and robot arm position servo. Due to the coupling                  [9] Chen P, Pei J, Lu W, et al. A deep reinforcement learning
+of the robot arm's links, the factors that need to be considered                  based method for real-time path planning and dynamic
+                                                                                  obstacle avoidance[J]. Neurocomputing, 2022, 497: 64-75.
+when avoiding obstacles are complex. We first simplify the
+                                                                             [10] Johannink T, Bahl S, Nair A, et al. Residual reinforcement
+state representation by establishing key points, and then use                     learning for robot control[C]//2019 International Conference
+these states to pre-train a model that can complete the                           on Robotics and Automation (ICRA). IEEE, 2019: 6023-
+obstacle avoidance task. Subsequently, when using the                             6029.
+actual state information such as the joint angles of the robot               [11] Gao Y, Chen S F, Lu X. Research on reinforcement learning
+arm, the model of the guiding network is used to help                             technology: a review[J]. ACTA AUTOMATICA SINICA.
+accumulate good samples, so that the training can converge                        2004, 30(001): 86-100.
+better and faster. However, even with the simplified state                   [12] Hester T, Vecerik M, Pietquin O, et al. Deep q-learning from
+space, it is still difficult to converge. Therefore, based on                     demonstrations[C]//Proceedings of the AAAI conference on
+                                                                                  artificial intelligence. 2018, 32(1).
+residual reinforcement learning, the action of the feedback
+                                                                             [13] Huang Y, Liu D, Liu Z, et al. A novel robotic grasping
+controller is incorporated into the action space to evaluate                      method for moving objects based on multi-agent deep
+the pros and cons of the action. Otherwise, it is not                             reinforcement learning[J]. Robotics and Computer-Integrated
+conducive to the obstacle avoidance of the robot arm to                           Manufacturing, 2024, 86: 102644.
+apply the idea of residual reinforcement learning. A way of                  [14] Wang G, Xin M, Wu W, et al. Learning of long-horizon
+thinking is to use the network to choose whether to use the                       sparse-reward robotic manipulator tasks with base
+feedback controller. Since the original control signal of the                     controllers[J]. IEEE Transactions on Neural Networks and
+feedback controller has repetition in direction but different                     Learning Systems, 2022.
+in moving step length, this paper uses incremental reward
+
+
+
+
+                                                                                                                                  DDCLS'24
+    Authorized licensed use limited to: SHANGHAI UNIVERSITY. Downloaded1946
+                                                                        on November 04,2026 at 14:24:51 UTC from IEEE Xplore. Restrictions apply.
+

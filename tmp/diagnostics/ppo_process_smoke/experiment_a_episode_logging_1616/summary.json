@@ -1,0 +1,9 @@
+{
+  "algorithm": "PPO",
+  "stage": "s1",
+  "steps": 3001616,
+  "global_step": 3001616,
+  "run_steps": 1616,
+  "episodes": 30016,
+  "mean_return_last100": 490.7232018505116
+}

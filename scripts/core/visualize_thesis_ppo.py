@@ -15,12 +15,13 @@ import numpy as np
 import pybullet as p
 import torch
 
-from rl_risk_sac.algorithms.thesis_ppo import ThesisPPOAgent
+from rl_risk_sac.algorithms.thesis_ppo import ThesisPPOAgent, load_policy_for_evaluation
 from rl_risk_sac.tasks.reference_reaching import (
     composition_saturation_penalty,
     residual_action_penalty,
 )
 from rl_risk_sac.utils.config import deep_update, load_config
+from rl_risk_sac.utils.frozen_base import add_frozen_base_arguments
 
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -47,12 +48,7 @@ def load_evaluation_config(
 ) -> dict:
     """Rebuild the evaluator config and restore checkpoint-time overrides."""
     saved_config = deepcopy(payload["config"])
-    base_path = (
-        "configs/experiments/paper_s2_lstm_sweep_single.yaml"
-        if stage == "s2"
-        else "configs/experiments/paper_full.yaml"
-    )
-    config = load_config(ROOT / base_path)
+    config = load_config(ROOT / "configs/experiments/paper_full.yaml")
     deep_update(config, saved_config)
     if override_config_path is not None:
         path = (
@@ -274,6 +270,7 @@ def keep_camera_interactive(
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--checkpoint", type=Path, required=True)
+    add_frozen_base_arguments(parser)
     parser.add_argument(
         "--config", type=Path,
         help=(
@@ -332,6 +329,10 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument(
         "--playback-speed", type=float, default=1.0,
         help="Wall-clock playback multiplier; 1.0 shows the 60 s episode in real time.",
+    )
+    parser.add_argument(
+        "--residual-handoff-mode", choices=("latched25", "cutoff25"), default="latched25",
+        help="One-way Base handoff until episode end (default), or historical reversible cutoff.",
     )
     parser.add_argument(
         "--residual-cutoff-position-m", type=float, default=0.025,
@@ -526,9 +527,11 @@ def main() -> None:
         obs_dim = int(env.observation_space.shape[0])
         action_dim = int(env.action_space.shape[0])
         agent = ThesisPPOAgent(obs_dim, action_dim, config)
-        agent.load_state_dict(payload["agent"])
+        load_policy_for_evaluation(agent, payload["agent"],
+            base_actor_checkpoint=args.base_actor_checkpoint, use_checkpoint_base=args.use_checkpoint_base)
         reward_config = config["thesis"]["reward"]
         current_position_error = float(reset_info["goal_error_norm"])
+        base_handoff_latched = np.zeros(1, dtype=bool)
         previous_ee_position = np.asarray(
             reset_info["ee_position"], dtype=np.float64
         )
@@ -546,6 +549,7 @@ def main() -> None:
             f"goal_seed={args.goal_seed} "
             f"playback_speed={args.playback_speed} "
             f"residual_cutoff={args.residual_cutoff_position_m} "
+            f"handoff_mode={args.residual_handoff_mode} "
             f"counterfactual={args.counterfactual_variant}\n"
             f"obstacles={reset_info.get('obstacle_count', 0)} "
             f"layout={reset_info.get('obstacle_layout', 'none')} "
@@ -560,16 +564,14 @@ def main() -> None:
 
         terminated = truncated = False
         while not (terminated or truncated):
-            base_action_query = agent.predict_base_actions(observation[None, :])[0]
-            residual_safety_context = env.residual_safety_context(
-                base_action_query
-            )[None, :]
             actions, _logp, _values, policy = agent.act_for_deployment(
-                observation[None, :],
+                agent.prepare_observations(observation[None, :], env),
                 np.asarray([current_position_error], dtype=np.float32),
                 residual_cutoff_position_m=args.residual_cutoff_position_m,
-                residual_safety_context=residual_safety_context,
+                base_handoff_latched=(base_handoff_latched
+                                      if args.residual_handoff_mode == "latched25" else None),
             )
+            base_handoff_latched = policy["base_handoff_latched"].copy()
             executed_action = actions[0].copy()
             total_action = policy["policy_actions"][0].copy()
             residual_action = policy["residual_actions"][0].copy()
@@ -585,7 +587,6 @@ def main() -> None:
                 info,
             ) = env.step(
                 executed_action,
-                base_clearance_changes=residual_safety_context[0],
             )
             residual_penalty, _ = residual_action_penalty(
                 residual_action,
@@ -652,6 +653,7 @@ def main() -> None:
                 "c_proximity": float(info["c_proximity"]),
                 "obstacle_penalty": float(info["reference_obstacle_penalty"]),
                 "d_min_m": float(info["d_min"]),
+                "swept_d_min_m": float(info.get("swept_d_min", info["d_min"])),
                 "route_lateral_min_m": float(info["route_lateral_min_m"]),
                 "route_lateral_max_m": float(info["route_lateral_max_m"]),
                 "route_vertical_deviation_min_m": float(
@@ -694,6 +696,7 @@ def main() -> None:
                     f"pos={1000.0 * current_position_error:7.2f}mm "
                     f"ori={float(info['orientation_error_norm']):.5f}rad "
                     f"dmin={1000.0 * float(info['d_min']):7.2f}mm "
+                    f"swept={1000.0 * float(info.get('swept_d_min', info['d_min'])):7.2f}mm "
                     f"action=(base={np.mean(np.abs(base_action)):.4f},"
                     f"res={np.mean(np.abs(residual_action)):.4f},"
                     f"exec={np.mean(np.abs(executed_action)):.4f}) "
@@ -705,6 +708,8 @@ def main() -> None:
 
         summary = {
             "checkpoint": str(checkpoint),
+            "frozen_base": getattr(agent, 'base_checkpoint_provenance', None),
+            "use_checkpoint_base": args.use_checkpoint_base,
             "checkpoint_step": int(
                 payload.get("global_step", payload.get("step", 0))
             ),
@@ -718,6 +723,7 @@ def main() -> None:
             "best_position_m": min(row["position_error_m"] for row in trace),
             "collision": collision_seen,
             "residual_cutoff_position_m": args.residual_cutoff_position_m,
+            "residual_handoff_mode": args.residual_handoff_mode,
         }
         print(json.dumps(summary, ensure_ascii=False, indent=2), flush=True)
 

@@ -1,0 +1,15 @@
+# Continue Experiment A step 5M. Only reset distribution and additional budget change.
+includes:
+  - paper_s1_single_obb_margin30_process_finetune2m.yaml
+
+train:
+  total_steps: 500000  # additional transitions; target global step 5,500,000
+  hard_scene_rehearsal:
+    enabled: true
+    probability: 0.10  # expected per-reset proportion, not a strict quota
+    allowed_layouts: [suspended_path, suspended_random]
+    # First nine: all step-5M collisions. Last three: safe but far from goal.
+    # These become TRAINING seeds, never held-out generalization evidence.
+    seeds: [41001, 41008, 41057, 41072, 41207, 41238, 41820, 41873, 41943, 41170, 41567, 41361]
+    # Equal total weight for the two groups: 5% collision + 5% arrival difficulty.
+    seed_weights: [1, 1, 1, 1, 1, 1, 1, 1, 1, 3, 3, 3]

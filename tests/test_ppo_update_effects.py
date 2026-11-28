@@ -9,7 +9,7 @@ import numpy as np
 import torch
 
 from rl_risk_sac.algorithms.thesis_ppo import ThesisPPOAgent, _cpu_copy
-from rl_risk_sac.tasks.reference_reaching import REFERENCE_PPO_OBSERVATION_DIM
+from rl_risk_sac.tasks.s0_reaching import S0_OBSERVATION_DIM as REFERENCE_PPO_OBSERVATION_DIM
 from rl_risk_sac.utils.config import load_config
 
 ROOT = Path(__file__).resolve().parents[1]

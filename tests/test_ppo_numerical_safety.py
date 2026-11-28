@@ -13,7 +13,8 @@ import numpy as np
 import torch
 
 from rl_risk_sac.algorithms.thesis_ppo import PPONumericalError, ThesisPPOAgent
-from rl_risk_sac.tasks.reference_reaching import REFERENCE_PPO_OBSERVATION_DIM
+from rl_risk_sac.tasks.s0_reaching import S0_OBSERVATION_DIM as REFERENCE_PPO_OBSERVATION_DIM
+from rl_risk_sac.algorithms.s0_ppo import S0PPOAgent
 from rl_risk_sac.utils.config import load_config
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -153,7 +154,7 @@ class PPONumericalSafetyTests(unittest.TestCase):
         agent = self.agent()
         batch = self.batch(agent)
         with patch(
-            "rl_risk_sac.algorithms.thesis_ppo.nn.utils.clip_grad_norm_",
+            "rl_risk_sac.algorithms.ppo_core.nn.utils.clip_grad_norm_",
             side_effect=AssertionError("gradient clipping must remain disabled"),
         ):
             metrics = self.update(agent, batch)
@@ -168,7 +169,7 @@ class PPONumericalSafetyTests(unittest.TestCase):
             batch = self.batch(agent)
             batch["logp"] += change
             before = deepcopy(agent.state_dict())
-            with patch("rl_risk_sac.algorithms.thesis_ppo.torch.exp") as exponential:
+            with patch("rl_risk_sac.algorithms.ppo_core.torch.exp") as exponential:
                 with self.assertRaisesRegex(PPONumericalError, "abnormal abs") as caught:
                     self.update(agent, batch)
                 exponential.assert_not_called()
@@ -189,7 +190,7 @@ class PPONumericalSafetyTests(unittest.TestCase):
     def test_nonfinite_new_log_probability_is_rejected_before_exp(self):
         agent = self.agent(); batch = self.batch(agent)
         with patch.object(agent, "_log_prob", return_value=torch.full((8,), float("nan"))):
-            with patch("rl_risk_sac.algorithms.thesis_ppo.torch.exp") as exponential:
+            with patch("rl_risk_sac.algorithms.ppo_core.torch.exp") as exponential:
                 with self.assertRaisesRegex(PPONumericalError, "non-finite log_probabilities") as caught:
                     self.update(agent, batch)
                 exponential.assert_not_called()
@@ -439,7 +440,7 @@ class PPONumericalSafetyTests(unittest.TestCase):
                 "--run-name", "trainer-failure"]
         with patch("sys.argv", argv), patch.object(TRAINER, "ParallelThesisEnvPool", FakePool), \
                 patch("rl_risk_sac.envs.thesis_homotopy_env_reduced_observation.ThesisHomotopyEnv", FakeTemplate), \
-                patch.object(ThesisPPOAgent, "_log_prob", bad_logp), \
+                patch.object(S0PPOAgent, "_log_prob", bad_logp), \
                 redirect_stderr(io.StringIO()), redirect_stdout(io.StringIO()):
             with self.assertRaises(PPONumericalError):
                 TRAINER.main()

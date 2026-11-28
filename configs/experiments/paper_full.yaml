@@ -12,6 +12,10 @@ thesis:
   simple_reaching_mode: true
   blocking_obstacle_mode: false
   stage: s0
+  s0_observation_scaling:
+    # q is mapped with the configured physical joint bounds; other fields
+    # retain their units, except plane clearances already divided by 0.20 m.
+    position_error_scale_m: 0.20
   physics_dt: 0.004166666666666667
   control_dt: 0.4166666666666667
   # Restored legacy reference-PPO semantics: one policy decision drives 100
@@ -79,9 +83,12 @@ thesis:
       height_m: 0.0
       ignored_link_names: [base_link, base_link_inertia]
 
-  # The archived 8M model used Bullet POSITION_CONTROL directly.  Keep the
-  # bounded controller parameters available for later real-robot experiments,
-  # but disable that newer execution route for the restored training line.
+  # Null preserves the unsquashed Gaussian used by historical checkpoints.
+  # S1/S2 experiments may explicitly bound each Residual joint increment.
+  residual_joint_delta_limit_rad: null
+
+  # The archived 8M model used Bullet POSITION_CONTROL directly. Keep the
+  # bounded controller disabled by default for historical reproducibility.
   joint_motion_controller:
     enabled: false
     robot_generation: ur5_cb3_1
@@ -106,16 +113,30 @@ thesis:
 
   reward:
     reward_mode: reference_ppo
+    # Scale only the reaching objective, never safety or collision costs.
+    reference_goal_reward_scale: 1.0
+    # Preserve historical checkpoints unless an experiment explicitly selects
+    # the ungated, endpoint-envelope dual-zone proximity penalty.
+    reference_proximity_mode: legacy_base_gated
     reference_obstacle_threshold_m: 0.08
     reference_obstacle_clearance_weight: 1.0
     # Power 1.0 is the original linear clearance hinge.
     reference_obstacle_clearance_power: 1.0
     # Absolute proximity alone made the Residual preserve conservative capsule
-    # contours even when Base was not moving toward them. During S1/S2 the
-    # trainer supplies Base-predicted clearance changes; the proximity cost
-    # starts at a 1 mm predicted decrease and reaches full strength at 10 mm.
+    # contours even when Base was not moving toward them. Historical reward
+    # diagnostics may explicitly supply Base clearance changes (1--10 mm
+    # decrease gate). Current dual-zone training does not use this prediction.
     reference_base_clearance_decrease_start_m: 0.001
     reference_base_clearance_decrease_full_m: 0.010
+    # Optional executed Base+Residual clearance-progress shaping. Experiments
+    # enabling it must set the legacy absolute clearance weight to zero.
+    reference_clearance_improvement_weight: 0.0
+    reference_clearance_degradation_weight: 0.0
+    reference_clearance_risk_cap: 2.0
+    # Optional persistent narrow-band safety barrier. The baseline keeps it
+    # disabled; dedicated experiments enable it without altering collisions.
+    reference_clearance_guard_distance_m: 0.01
+    reference_clearance_guard_weight: 0.0
     # S1/S2 may opt in to discourage Base+Residual sums outside the Base
     # increment envelope. This is a reward signal, not policy action clipping.
     reference_composition_saturation_weight: 0.0
@@ -138,6 +159,8 @@ thesis:
 
   observation:
     reference_point_offset_m: 0.001
+    # Opt-in for S1/S2; false also preserves historical prediction-free checkpoints.
+    base_clearance_prediction: false
     obstacle_set:
       max_obstacles: 8
       embedding_dim: 32
@@ -174,6 +197,10 @@ thesis:
   path_offset_min_m: 0.03
   path_offset_max_m: 0.15
   obstacle_surface_clearance_min_m: 0.05
+  # Minimum surface gap to every arm envelope at BOTH initial and goal
+  # configurations. Independent of obstacle-to-obstacle spacing above.
+  obstacle_endpoint_clearance_min_m: 0.05
+  obstacle_shape_sample_max_attempts: 8
   structured_offset_min_m: 0.06
   structured_offset_max_m: 0.14
 
@@ -194,6 +221,8 @@ train:
   save_interval: 25000
   update_log_interval: 10
   stage_transfer_action_std: 0.03
+  # Whole-reset sampling failures are retryable, but never retried forever.
+  scene_reset_max_attempts: 16
   output_dir: outputs/ppo
 
 ppo:

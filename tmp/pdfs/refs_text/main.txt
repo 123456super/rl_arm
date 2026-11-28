@@ -1,0 +1,1749 @@
+Engineering Applications of Arti cial Intelligence 162 (2025) 112341
+
+Contents lists available at ScienceDirect
+
+Engineering Applications of Artificial Intelligence
+journal homepage: www.elsevier.com/locate/engappai
+
+Research paper
+
+Fast trajectory planner with a reinforcement learning-based controller for
+robotic manipulators
+Yongliang Wang , Hamidreza Kasaei ∗
+Department of Artificial Intelligence, Bernoulli Institute, Faculty of Science and Engineering, University of Groningen, Nijenborgh 9, Groningen, 9747 AG, The
+Netherlands
+
+ARTICLE
+
+INFO
+
+Keywords:
+Reinforcement learning
+Artificial Intelligence Enabled Robotics
+Motion planning
+Artificial Intelligence Based Methods
+Collision avoidance
+
+ABSTRACT
+Generating obstacle-free trajectories for robotic manipulators in unstructured and cluttered environments
+remains a significant challenge. Existing motion planning methods often require additional computational
+effort to generate the final trajectory by solving kinematic or dynamic equations. This paper highlights the
+strong potential of model-free reinforcement learning methods over model-based approaches for obstacle-free
+trajectory planning in joint space. We propose a fast trajectory planning system for manipulators that combines
+vision-based path planning in task space with reinforcement learning-based obstacle avoidance in joint space.
+We divide the framework into two key components. The first introduces an innovative vision-based trajectory
+planner in task space, leveraging the large-scale fast segment anything (FSA) model in conjunction with
+basis spline (B-spline)-optimized kinodynamic path searching. The second component enhances the proximal
+policy optimization (PPO) algorithm by integrating action ensembles (AE) and policy feedback (PF), which
+greatly improve precision and stability in goal-reaching and obstacle avoidance within joint space. These
+proximal policy optimization (PPO) enhancements increase the algorithm’s adaptability across diverse robotic
+tasks, ensuring consistent execution of commands from the first component by the manipulator, while also
+enhancing both obstacle avoidance efficiency and reaching accuracy. The experimental results demonstrated
+the effectiveness of proximal policy optimization (PPO) enhancements, as well as simulation-to-simulation
+(Sim-to-Sim) and simulation-to-reality (Sim-to-Real) transfer, in improving model robustness and planner
+efficiency in complex scenarios. These enhancements allowed the robot to perform obstacle avoidance and
+real-time trajectory planning in obstructed environments. https://sites.google.com/view/ftp4rm/home
+
+1. Introduction
+Robotic manipulators are widely used in industrial production lines
+and service robots to assist humans. This integration underscores the
+need for safe and efficient motion planning to achieve precise manipulations in complex environments (Kirner and Ott, 2024; Nishio et al.,
+2023). The motion planning process consists of four key stages: (Wang
+et al., 2024): (1) Task Planning , which involves designing a set of highlevel goals, for example, ‘‘Move the box in front of you to the opposite
+side of the table.’’; (2) Path Planning , the generation of a feasible path
+from a start to a goal; (3) Trajectory Planning , the creation of a time
+schedule for following the path, given constraints such as position,
+velocity, and acceleration; and (4) Trajectory Tracking , executing the
+trajectory accurately based on a control system.
+The majority of research has been concentrated on path planning. Graph search and sampling-based methods are two primary
+approaches. Graph-based algorithms such as A∗ and Dijkstra create
+
+a graph of the environment to find the most efficient or shortest
+path from start to goal (Merikh Nejadasl et al., 2024). Despite their
+efficiency, these algorithms struggle with computational complexity,
+memory usage, and adapting to dynamic environments. In contrast,
+sampling-based methods such as the Probabilistic Roadmap (PRM)
+(Rösmann et al., 2015, 2017) and the Rapidly-exploring Random Trees
+(RRT) are capable of navigating collision-free paths in both static and
+dynamic environments (Kuffner and LaValle, 2000; Ji et al., 2023; Saccuti et al., 2023). Nevertheless, the inherent randomness of the search
+process in these methods might not always yield the optimal solution,
+with their effectiveness heavily reliant on the sampling strategy. These
+approaches often face challenges in constrained environments, and
+their execution time cannot be guaranteed.
+Operating in the task space, i.e., the Cartesian space of the endeffector for manipulators, simplifies motion planning significantly.
+However, these trajectories only account for obstacle avoidance in
+
+∗ Corresponding author.
+
+E-mail address: hamidreza.kasaei@rug.nl (H. Kasaei).
+https://doi.org/10.1016/j.engappai.2025.112341
+Received 23 October 2024; Received in revised form 20 August 2025; Accepted 13 September 2025
+Available online 23 September 2025
+0952-1976/© 2025 The Authors. Published by Elsevier Ltd. This is an open access article under the CC BY license (http://creativecommons.org/licenses/by/4.0/).
+
+Engineering Applications of Arti cial Intelligence 162 (2025) 112341
+
+Y. Wang and H. Kasaei
+
+Fig. 1. System Overview: The Kinect sensor captures visual data to create an FSA-enhanced 3-dimensional (3D) map of the environment. This map is used with
+B-spline optimization to generate waypoints for kinodynamic path searching. These waypoints, along with the manipulator’s state, inform the RL-based controller
+that adjusts the positions of the 6 joints of the manipulator.
+
+the task space. For manipulators, consideration of joint space is also
+essential. Research on trajectory generation for autonomous vehicles
+and aerial drones has developed efficient methods that quickly produce high-quality trajectories in cluttered environments. Transferring
+high-quality trajectory generation from aerial drones to manipulators
+requires a controller for avoiding obstacles in joint space (Zhou et al.,
+2019b, 2020, 2021; Wang et al., 2024). A task-space waypoint can be
+converted to an obstacle-free robot’s configuration in joint-space using
+reinforcement learning (RL) (Chen and Rojas, 2024; Li et al., 2021;
+Zhang et al., 2021). Such approaches have been effectively applied to
+robot manipulators for joint-level control in both simulations and realworld scenarios. Most RL-based research typically limits robot motion
+to a small portion of the workspace, despite achieving high rewards
+and task success rates. However, applying these results to real-world
+environments is challenging due to the larger workspace sizes.
+Although various motion planners exist for manipulators, there
+remains a lack of a fast, systematic trajectory planning framework
+tailored specifically for robotic arms. Current planners rarely leverage
+learning-based approaches to directly map target space configurations
+to joint space, and often lack the flexibility to be easily integrated and
+deployed across different manipulator platforms. Furthermore, while
+RL offers great potential for adaptive control, existing methods are
+not fully tailored for high-precision reaching tasks in manipulation. In
+particular, policy-gradient-based algorithms such as PPO have shown
+promising results in robot control, but still suffer from instability,
+high action variance, and limited adaptability in dynamic or cluttered
+environments. These challenges are especially pronounced in tasks
+requiring precise positioning, rapid re-planning, or coordinated motion
+under partial observability. Therefore, the central problem addressed
+in this paper is twofold: (i) How can we design a fast and efficient
+trajectory planning and tracking framework specifically tailored for
+manipulators? (ii) How can we leverage learning-based methods to
+enable efficient mapping from task space to joint space and adapt reinforcement learning algorithms to better suit robotic tasks, particularly
+high-precision reaching?
+
+In this paper, a comprehensive framework is presented to generate
+safe and efficient trajectories for manipulators operating in dynamic
+environments. An overview of the proposed trajectory planner is shown
+in Fig. 1. The framework employs a specially designed fast trajectory
+planner in task space, alongside a novel model-free reinforcement
+learning (RL) model, to effectively address reaching tasks while navigating around obstacles. Firstly, the fast trajectory planner incorporates
+perception, kinodynamic path searching, and B-spline-based trajectory
+optimization, ensuring safe and dynamically feasible motion planning
+for manipulators. Secondly, we propose a novel model-free RL algorithm to solve reaching tasks while avoiding obstacles for a 6-degree-offreedom (DoF) manipulator in complex environments. This algorithm is
+highly adaptable to various types of manipulators and offers superior
+performance compared to existing baseline RL methods. Unlike other
+approaches, our framework can easily adapt to new scenarios due to the
+use of large-scale models, eliminating the need for constructing detailed
+kinematic or dynamic models. Finally, comprehensive simulations and
+real-robot evaluations were conducted to validate the effectiveness of
+the proposed planner. In summary, the key contributions of this paper
+are as follows:
+• For the trajectory planner operating in the Cartesian space of
+the end-effector, we develop a systematic approach. This approach integrates perception, kinodynamic path searching, and Bspline-based trajectory optimization, ensuring safety and dynamic
+feasibility for manipulators.
+• For obstacle avoidance in joint space during reaching tasks for
+manipulators, we propose a novel model-free RL algorithm to
+address reaching tasks while avoiding obstacles for a 6-DoF manipulator in complex environments, which is easily adaptable
+to various manipulators and offers improved performance over
+existing baseline RL algorithms.
+• For experiments, we conduct comprehensive simulations and realworld assessments to evaluate our proposed planner. Additionally, we will make the source code of our implementation available.
+2
+
+Engineering Applications of Arti cial Intelligence 162 (2025) 112341
+
+Y. Wang and H. Kasaei
+
+The remainder of this paper is organized as follows. Section 2 reviews related work on motion planning for manipulators and RL-based
+control methods. Section 3 presents our proposed framework, including
+the perception-aware trajectory planner and the modules developed
+to enhance PPO’s performance in trajectory tracking. Section 4 details
+the experimental setup and provides comprehensive evaluations across
+multiple manipulation benchmarks, along with ablation studies and
+comparative analyses. Section 5 discusses how the proposed approach
+addresses the previously identified challenges and limitations. Finally,
+Section 6 concludes the paper and outlines promising directions for
+future research.
+
+2.2. RL-based control for manipulators
+Several research efforts have used reinforcement learning to control
+a robot manipulator at the joint level, (Ze et al., 2024) introduced
+Temporal Difference Models, goal-conditioned value functions trainable via model-free learning for model-based control. Still, this method
+is limited to reaching tasks. To navigate towards goals while avoiding
+obstacles, (Kumar et al., 2021) introduced an adaptable joint-level
+controller through PPO. However, training with PPO is time-consuming
+in such tasks. Moreover, (Wang et al., 2021) enhanced PPO for training
+tasks, including reaching and obstacle avoidance, making it adaptable to trajectory-tracking tasks. While sufficient for space robots,
+the workspace for industrial robots falls short, indicating a need for
+algorithmic refinement. For obstacle avoidance in larger workspaces,
+we introduce an improved PPO that allows a 6-DoF manipulator to
+reach targets without collisions. This method supports low-level control
+within the trajectory planning framework.
+Compared to reviewed manipulator motion planners, our framework divides the problem into two subproblems: trajectory planning
+in task space and obstacle avoidance for the manipulator’s links using an RL-based joint space controller. Furthermore, we address obstacle avoidance via our proposed RL-based joint space controller,
+which maps task space to joint space. The waypoints generated by the
+trajectory planner ensure a safe and efficient trajectory in task space.
+
+2. Related work
+2.1. Motion planning for manipulators
+Motion planning for manipulators, aiming to guide the end-effector
+along a predefined path, involves navigating safety, efficiency, and spatial constraints. This requires balancing obstacle avoidance, adherence
+to joint limits, and real-time execution within a limited workspace.
+RRTConnect (Kuffner and LaValle, 2000), originally designed for
+planning movements for a human arm modeled as a ‘‘7-DoF kinematic
+chain’’, enhances aggressiveness in the search process. E-RRT∗ (Ji et al.,
+2023), designed for hyper-redundant manipulators, uses ellipsoids for
+node linking, enhancing path planning in constrained areas. However,
+its specialization limits its real-time response and broader applicability, with future work aimed at improving efficiency and adaptability.
+PROTAMP-RRT (Saccuti et al., 2023) introduces a unified RRT functioning in both geometric and symbolic spaces. However, its main loop,
+comprising task and motion planning phases, exhibits limited efficiency
+in manipulator obstacle avoidance. A novel bidirectional RRT∗ method
+improves obstacle avoidance in joint space for redundant manipulators,
+bypassing inverse kinematics (Dai et al., 2023) but only tested in static.
+Probabilistic Roadmaps (PRM) sample valid configurations and link
+them via dynamics-compliant trajectories to build graphs for path
+planning. Rösmann et al. (2015, 2017) initially generated a PRM or
+Voronoi diagram, followed by establishing a homology equivalence
+relation via complex analysis, applicable only in 2D. For 3D homology
+classes, (Bhattacharya et al., 2012) utilized electromagnetism theory,
+proposing a 3D homology equivalence but requiring impractical ‘‘genus
+1" obstacle decomposition as noted in Jaillet and Siméon (2008), due to
+the difficulty of deforming 3D homotopic paths into each other. Jaillet
+and Siméon (2008) adopted a visibility deformation roadmap for a
+broader range of paths, but this approach, aimed at offline planning,
+proves too time-consuming for online applications.
+Recent advancements in deep reinforcement learning (DRL) have
+propelled motion planning for manipulators. Li et al. (2021) developed a DRL-integrated motion planning framework for optimal path
+and energy solutions in kinematics, validated in both simulated and
+real world, but limited to static environments. Zhang et al. (2021)
+enhanced sim-to-real adaptation and scene generalization for manipulator obstacle avoidance, Concentrating exclusively on the task space
+while ignoring potential obstacle navigation around the manipulator
+links. Aljalbout et al. (2021) tackles vision-based obstacle avoidance
+for manipulators, demonstrating efficient learning of stable strategies
+with high success rates. However, their approach lacks reactivity in
+dynamic environments due to perception limitations. Unlike its extensive use in aerial drones and vehicles, training for manipulators’
+obstacle avoidance is confined to simulations, limited to 2D or discrete
+actions. Therefore, it is advantageous to integrate DRL with conventional path planners for waypoint-based path optimization. To address
+the aforementioned challenges, we propose creating waypoints akin to
+aerial drone trajectory generators and tracking trajectories utilizing RL
+methods, facilitating generalization and enabling obstacle avoidance
+for manipulators. Furthermore, the current state-of-the-art (SOTA) vision algorithm, FSA, is deployed to enhance the adaptability of the
+trajectory planner in complex environments.
+
+3. Method
+We aim to enhance the capability of manipulators for safe and
+efficient motion planning in environments with both static and dynamic
+obstacles. The primary contribution is the development of an integrated vision-based trajectory planner coupled with an enhanced RL
+joint space controller, enabling manipulators to achieve goal-oriented
+motion with obstacle avoidance. In this section, we briefly discuss
+vision-based trajectory planning in Section 3.1. We then discuss in
+detail the construction of an improved PPO and its role in enhancing
+the performance of the reaching task with obstacle avoidance for manipulators in Section 3.2. Finally, in Section 3.3, we discuss combining
+these elements to develop a fast trajectory planner.
+3.1. Perception-aware trajectory planning for manipulators
+Single-view point clouds often suffer from incompleteness. To attain 3D point cloud completion, while the use of multiple sensors
+yields a detailed composite, it significantly increases both cost and
+system complexity. To streamline this process, we leverage SOTA object
+detection to facilitate the generation of complete point clouds. The
+Segment Anything Model (SAM) revolutionizes object segmentation but
+faces deployment challenges in real-time applications due to its high
+computational needs. Zhao et al. (2023) introduced an alternative to
+the Segment Anything Model, 50 times faster and suitable for robotic
+perception, leveraging FSA to aid in the creation of voxel grid maps for
+environments. In detail, consider a daily life scene with various bottles
+and boxes on a table. A Kinect sensor captures images, converting them
+into a height map. FSA could detect masks for objects from the height
+map of the scene. To eliminate the noisy background, we filter all masks
+based on their 𝑧 position to isolate objects above the table, effectively
+removing the background and shadows. These filtered masks and table
+information help reconstruct the occluded sections of the point cloud
+of the scene. An overview of this process is shown in Fig. 2.
+After estimating the full point cloud of the scene, we utilize them
+for real-time trajectory planning in complex 3D environments. Drawing
+inspiration from SOTA drone path planning methods (Zhou et al.,
+2019b, 2020, 2021), we aim to meet the requirements of real-time performance. Our approach includes kinodynamic path planning combined
+with B-spline-based trajectory optimization to create a trajectory that is
+both safe and efficient. Additionally, the manipulator frequently needs
+3
+
+Engineering Applications of Arti cial Intelligence 162 (2025) 112341
+
+Y. Wang and H. Kasaei
+
+Fig. 2. Illustration of perception-aware Trajectory Planning: Using the FSA, object masks are merged with point clouds to create a Voxel Grid Map, providing
+a detailed basis for improved navigation and planning decisions.
+
+Fig. 3. Trajectory Planning Process: This example illustrates trajectory planning in a dynamic environment, where the yellow trajectory signifies initial planning.
+The start and target points are marked by a red and a blue ball, respectively. Upon encountering an unforeseen obstacle, represented by a green cylinder, the
+system triggers a replanning mechanism. Initially, the path does not circumvent the obstacle due to outdated map data. However, once the obstacle is detected,
+the system generates a new trajectory to navigate around it. This revised path, highlighted in red with waypoints, serves as input for the RL-based controller,
+ensuring adaptive and efficient navigation.
+
+to replan its trajectory due to unknown environments. This replanning
+occurs under two conditions: firstly, when the current path intersects
+with newly detected obstacles, ensuring immediate access to a safe
+trajectory; and secondly, at regular time intervals, which allows for
+continuous updates to the trajectory based on the latest environmental
+map. Fig. 3 illustrates an example of navigating a manipulator from
+a starting point to a goal while avoiding both static and dynamic
+obstacles.
+
+3.2.1. State and action representations
+Many researchers often use task space representations for state and
+action in robotic manipulator tasks, which can inadequately address
+link-obstacle collisions. In our method, state representation includes positions of the 6 joints, the pose of the end-effector, the pose of the target
+point, the pose error between the target and end-effector, and distances
+between obstacles and manipulator links (excluding the base link),
+resulting in a 25-dimensional state vector 𝒔 ∈ R25 . For action selection,
+desired joint velocities 𝒒̇ 𝑑 are determined and subsequently integrated
+to calculate the desired joint angles 𝒒 𝑑 . These angles serve as inputs
+to a proportional–derivative (PD) controller, which then generates the
+necessary torques for controlling the robot. The state is represented
+as:
+
+3.2. RL-based joint space controller for obstacle avoidance
+Our goal is to develop a neural network-based controller for precise
+trajectory tracking, which, through extensive training, can map task
+and joint spaces without calculating inverse kinematics or dynamics.
+This learned controller demonstrates a significant advantage in navigating obstacles and executing maneuvers by directly mapping the current
+state 𝑠𝑡 to an action 𝑎𝑡 through a policy 𝜋𝜃 . This policy, optimized
+to maximize rewards, signifies a shift from traditional control strategies. In our framework, forward kinematics (FK) acts as the interface
+between joint-space control and Cartesian task objectives, supporting
+state representation by computing the current end-effector pose for the
+observation vector, reward shaping by evaluating pose error relative to
+the target, and task evaluation by verifying at test time whether the
+final pose satisfies the required tolerance (detailed in Appendix A).
+
+𝒔𝑡 =< 𝒒 𝑡 , 𝒑𝑒 , 𝒑𝑡 , 𝒆𝒓𝒓𝒐𝒓, 𝒅 𝑜𝑏𝑠 >
+
+(1)
+
+where 𝒒 𝑡 = (𝑞𝑡1 , … , 𝑞𝑡6 ) denotes the positions of the 6 joints, 𝒑𝑒 =
+(𝑝𝑒𝑥 , 𝑝𝑒𝑦 , 𝑝𝑒𝑧 , 𝑜𝑒 ) and 𝒑𝑡 = (𝑝𝑡𝑥 , 𝑝𝑡𝑦 , 𝑝𝑡𝑧 , 𝑜𝑡 ) represent the poses of the endeffector and target, respectively. These poses can be defined using
+either Euler angles or quaternions, resulting in a length of either 6 or 7;
+in this paper, quaternions are utilized. The 𝒆𝒓𝒓𝒐𝒓 vector quantifies the
+discrepancy between the end-effector and target, incorporating the sum
+of distance errors from three points delineated along orthogonal axes
+and orientation error, as expounded in Molchanov et al. (2019), Zhou
+et al. (2019a). 𝒅 𝑜𝑏𝑠 signifies the minimal distance between obstacles and
+4
+
+Engineering Applications of Arti cial Intelligence 162 (2025) 112341
+
+Y. Wang and H. Kasaei
+
+the manipulator’s links. This distance calculation is reformulated as a
+geometric problem to ascertain the nearest point in space to various
+links (detailed in Appendix A). The action space is represented by a
+vector, 𝒂𝑡 =< 𝒒̇ 𝑑 >, where 𝒒̇ 𝑑 = (𝑞̇ 𝑑1 … 𝑞̇ 𝑑6 ) denotes the velocity of the
+6 joints.
+
+of local optima stagnation. To effectively balance exploration and
+convergence, we vary sample sizes across distributions (Wang et al.,
+2021), demonstrating the process in Fig. 4 with a one-dimensional toy
+example. These enhancements are integrated into our refined action
+ensembles method as specified in the formula below:
+𝒂𝑡,𝑗 ∼ 𝑁(𝜇𝜃 (𝑠𝑡 ), 𝛿𝜃 ),
+
+3.2.2. Strategy for learning
+In this paper, we adopt PPO (Schulman et al., 2017), an advanced
+reinforcement learning method praised for its balance between stability and efficiency, especially in complex robotic tasks with obstacle
+avoidance. PPO uses a policy gradient approach, enhancing training
+stability through a clipped surrogate objective function that limits
+policy changes, thus optimizing rewards efficiently:
+𝑳𝑪𝑳𝑰𝑷 (𝜃 𝜋 ) = Ė 𝑡 [𝑚𝑖𝑛(𝑟𝑡 (𝜃 𝜋 )𝐴̂ 𝑡 ,
+𝑐𝑙𝑖𝑝(𝑟𝑡 (𝜃 𝜋 ), 1 − 𝜖, 1 + 𝜖)𝐴̂ 𝑡 )]
+
+(3)
+
+𝛿𝑡 = 𝑟𝑡 + 𝛾𝑉 (𝑠𝑡+1 ) − 𝑉 (𝑠𝑡 )
+
+(4)
+
+𝑉 (𝑠) = E𝑠,𝑎∼𝜋 [𝐺(𝑠)|𝑠]
+
+(5)
+
+𝐺(𝑠) =
+
+∞
+∑
+
+𝛾 𝑖−𝑡 𝑟(𝑠𝑖 )
+
+(9)
+
+• AE with Linear (AEL): Linear improvement for sample selection,
+defined as follows:
+𝑒
+𝑖=1+𝛼 𝑛
+(10)
+𝑒𝑎
+𝛼 acts as a hyperparameter that significantly influences the convergence rate.
+• AE with Poisson Distribution (AEP): Poisson distribution for sample selection, defined as follows:
+𝑒
+𝑖 ∼ 𝑐𝑙𝑖𝑝(𝑃 𝑜𝑖𝑠𝑠𝑜𝑛(𝛽), 1, 𝛽), 𝛽 = 1 + 𝛼 𝑛
+(11)
+𝑒𝑎
+
+(6)
+
+𝑖=𝑡
+
+𝛽 denotes the parameter of the Poisson distribution.
+• AE with Beta Distribution (AEB): Beta distribution for sample
+selection, defined as follows:
+
+where 𝜃 𝜋 indicates the policy network’s parameters, with 𝑟𝑡 (𝜃 𝜋 ) as
+the probability ratio. The Generalized Advantage Estimator (GAE), 𝐴̂ 𝑡 ,
+calculates the policy gradient. Rewards at time 𝑡 are noted as 𝑟𝑡 , with
+a clipping parameter 𝜖 = 0.2 and discount factor 𝛾 = 0.99. 𝑉 (𝑠)
+represents the expected return from state 𝑠, and 𝐺 the discounted
+rewards. 𝑉𝑡𝑎𝑟𝑔𝑒𝑡 (𝑠) serves as the target value for the value loss function, streamlining optimization. The value loss function is expressed as
+follows:
+𝑳𝑉 (𝜃 𝑉 ) = E𝑠,𝑎∼𝜋 [(𝑉 (𝑠) − 𝑉𝑡𝑎𝑟𝑔𝑒𝑡 (𝑠))2 ]
+
+𝑗
+
+where 𝒂𝑡,𝑗 represents 𝑗th action at time t, with 𝑗 varying from 1 up
+to but not including 𝑖. 𝑒𝑛 and 𝑒𝑎 represent the counts of the current
+and total episodes, respectively. The number of samples, denoted as
+𝑖, varies based on the chosen distribution. We adjust sample sizes for
+different distributions and detail their implementation within the PPO
+framework below.
+
+(2)
+
+𝐴̂ 𝑡 = 𝛿𝑡 + (𝛾𝜆)𝛿𝑡+1 + ⋯ + ⋯ + (𝛾𝜆)𝑇 −𝑡+1 𝛿𝑇 −1
+
+𝒂𝑡 = 𝑚𝑒𝑎𝑛(𝒂𝑡,𝑗 )
+
+𝑖 ∼ 𝑐𝑙𝑖𝑝(𝐵𝑒𝑡𝑎(𝑎, 𝑏), 1, 𝑎)
+
+(12)
+
+𝑒
+𝑎=1+𝛼 𝑛
+𝑒𝑎
+
+(13)
+
+𝑒
+𝑏=1+𝛽 𝑛
+𝑒𝑎
+
+where 𝑎 and 𝑏 represent the parameters of the Beta distribution. 𝛼
+and 𝛽 are the hyperparameters influencing the convergence rate.
+• AE with Exponential Distribution (AEE): Exponential distribution
+for sample selection, defined as follows:
+𝑒
+𝑖 ∼ 𝑐𝑙𝑖𝑝(𝐸𝑥𝑝(𝜆), 1, 𝜆), 𝜆 = 1∕(1 + 𝛼 𝑛 )
+(14)
+𝑒𝑎
+
+(7)
+
+Facing challenges like time-consuming training and suboptimal results with PPO in complex robotic tasks, we introduce two enhancements to improve its performance.
+Action ensembles. The established principle that ensembles enhance
+stability, reduce variance, and improve uncertainty estimation is well
+recognized. In RL, they are especially valuable in offline settings,
+where robust uncertainty modeling is essential for safe, effective policy
+learning. Ghasemipour et al. (2022), An et al. (2021), Lee et al. (2022)
+As a method grounded in policy gradients, PPO strives to approximate
+the optimal policy through its objective function. Furthermore, Gaussian distributions are favored for modeling optimal policies within the
+domain of robotics tasks, as they accurately capture the intricacies
+of real-world dynamics. For the manipulator reaching task, actions
+are modeled as 𝜋𝜃 (𝑎𝑡 |𝑠𝑡 ) ∼  (𝜇𝜃 (𝑠𝑡 ), 𝜎𝜃2 ), where 𝜎𝜃2 represents the
+uncertainty and variability of actions. By utilizing KL divergence in
+the PPO framework to quantify the disparity between the optimal and
+current policies, the ensuing objective function is derived (Schulman
+et al., 2017):
+(
+)
+min 𝐷KL 𝜋 ∗ (⋅|𝑠𝑡 ) ∥ 𝜋𝜃 (𝑎𝑡 |𝑠𝑡 )
+(8)
+
+𝜆 is the parameter of the Exponential distribution.
+• AE with Weibull Distribution (AEW): Weibull distribution for
+sample selection, defined as follows:
+𝑖 ∼ 𝑐𝑙𝑖𝑝(𝑊 𝑒𝑖𝑏𝑢𝑙𝑙(𝑘, 𝜆), 1, 𝜆)
+
+(15)
+
+𝑒
+𝑘=1+𝛼 𝑛
+𝑒𝑎
+
+(16)
+
+𝑒
+𝜆=1+𝛽 𝑛
+𝑒𝑎
+
+where 𝑘 and 𝜆 represent the parameters of the Weibull distribution. 𝛼 and 𝛽 are the hyper-parameters influencing the convergence rate.
+Following experimentation, AEW is selected as the augmentation
+method for enhancing PPO in our task. Details regarding the parameter
+selection are included in Appendix A.
+Policy feedback. Within the PPO framework featuring an Actor–Critic
+(AC) architecture, the critic network refines the actor’s policy by estimating the value function. Nonetheless, the policy’s indirect influence
+on value function updates may heighten instability in DRL algorithms,
+highlighting the challenge of maintaining equilibrium between actor
+and critic adaptations for stable learning. The stability of PPO is enhanced by directly incorporating the policy into the updates of the
+value function (Gu et al., 2021). This approach enables the critic
+to rapidly adapt to shifts in policy. Furthermore, (Gan et al., 2024)
+introduced Reflective Policy Optimization (RPO), which incorporates
+both past and future policy states into the critic to promote more
+stable learning dynamics. Such enhancement is facilitated through the
+
+𝜃
+
+To optimize the objective function, the ideal 𝜃 ∗ should adhere to
+the conditions 𝜇 ∗ (𝑠𝑡 ) = 𝜇𝜃 (𝑠𝑡 ) and 𝛴 ∗ = 𝛴𝜃 . Typically, the optimal
+action 𝑎∗𝑡 at any given time 𝑡 is deterministic with minimal uncertainty.
+Therefore, the reduction of policy uncertainty, denoted as 𝛴𝜃 , alongside
+the attainment of the optimal 𝜇 ∗ (𝑠𝑡 ), holds paramount importance. The
+mitigation of uncertainty frequently entails the aggregation of multiple
+action values, predicated on the principle that averaging samples drawn
+from a Gaussian distribution effectively diminishes policy uncertainty
+by smoothing the distribution of action outputs. Nevertheless, this
+approach could potentially inhibit early exploration and pose the risk
+5
+
+Engineering Applications of Arti cial Intelligence 162 (2025) 112341
+
+Y. Wang and H. Kasaei
+
+Fig. 4. The policy approximation towards the optimal policy in a 1-dimensional example unfolds in three stages from left to right: early exploration, middle
+exploration, and later convergence. 𝜋 ∗ (⋅|𝑠𝑡 ), 𝜋𝜃 (⋅|𝑠𝑡 ), and 𝜋̃𝜃 (⋅|𝑠𝑡 ) represent the optimal, current, and adjustable policies, respectively.
+
+Fig. 5. The Framework of the PPO with Enhancements: The action ensembles (shown in red block) and the policy feedback (red line).
+
+implementation of an adaptive clipped discount factor, which allows
+for a more dynamic adjustment in response to policy changes, thereby
+promoting a more robust and stable learning environment within the
+framework.
+𝛾(𝑠, 𝑎; 𝜂) = 𝑐𝑙𝑖𝑝(𝜋(𝑠, 𝑎), 𝜂, 1) 𝜂 ∈ (0.6, 0.99)
+
+3.2.4. Improved PPO
+According to previous advancements, the loss functions of AC networks can be represented as follows:
+𝑳(𝜃 𝜋 ) = Ė 𝑡 [𝑚𝑖𝑛(𝑟𝑡 (𝜃 𝜋 )𝐴𝑡 ,
+
+(17)
+
+𝑐𝑙𝑖𝑝(𝑟𝑡 (𝜃 𝜋 ), 1 − 𝜖, 1 + 𝜖)𝐴𝑡 )]
+
+in which 𝜋(𝑠, 𝑎) represents the policy and the adaptive 𝛾 can join in
+the update of critic network. Both the AC neural network consists of 3
+layers, where each layer consists of 256 neurons. The first 2 layers use
+the 𝑡𝑎𝑛ℎ activation function. The only distinction between actor and
+critic networks is that the critic network generates only a single scalar
+value, while the actor produces a vector of 6 values. For both networks,
+we utilize the Adam optimizer. Fig. 5 shows the overall architecture of
+the improved PPO.
+
+𝑳(𝜃 𝑉 ) = Ė 𝑡 [(𝑅𝜋𝑡 − 𝑉𝑡 )2 ]
+
+𝑛
+∑
+
+𝜓𝑖 ]
+
+(21)
+
+Fig. 5 shows the overall architecture of the improved PPO, and Algorithm 1 represents the pseudocode of the improved PPO. By combining
+all the proposed strategies together, the entire process for the robot to
+avoid obstacles while reaching the goal is summarized in Algorithm 2
+and Fig. 6.
+3.3. Fast trajectory planner
+
+3.2.3. Reward function
+The following functions outline the approach utilized for calculating
+the reward:
+𝑹(𝑠, 𝑎) = −[𝜔1 𝑒2 + ln (𝑒2 + 𝜏) + 𝜔2
+
+(20)
+
+To achieve efficient motion planning for manipulators, we combine
+the perception-aware trajectory planning described in Section 3.1 with
+the RL-based joint space controller from Section 3.2, creating a fast and
+adaptive trajectory planner capable of handling complex environments
+with both static and dynamic obstacles. The key innovation of this fast
+trajectory planner is its ability to replan on-the-fly. As the manipulator
+navigates through its environment, the system continuously monitors
+for new obstacles. If an obstacle is detected, the planner immediately
+triggers a replanning mechanism. The perception-aware module updates the voxel grid, and a new safe trajectory is generated using the
+B-spline optimization technique. This updated path is then fed into
+the RL-based controller, which ensures smooth and efficient navigation
+around the obstacle.
+
+(18)
+
+𝑖=1
+
+𝜓𝑖 = 𝑚𝑎𝑥(0, 1 − ‖𝑑𝑖 ‖∕𝑑𝑚𝑎𝑥 )
+(19)
+∑
+where 𝑒 = 𝒆𝒓𝒓𝒐𝒓 quantifies the pose discrepancy between the target
+and the end-effector. The use of the ln(⋅) aims to minimize error 𝑒
+while maximizing the reward; 𝜓𝑖 denotes penalties for collisions. The
+coefficients 𝜔1 , 𝜔2 , and 𝜏, along with 𝑑𝑚𝑎𝑥 which defines the error
+threshold between the end-effector and target pose, are determined
+through trial and error to be 𝜔1 = 10−3 , 𝜔2 = 0.1, 𝑑𝑚𝑎𝑥 = 0.08, and
+𝜏 = 10−4 .
+6
+
+Engineering Applications of Arti cial Intelligence 162 (2025) 112341
+
+Y. Wang and H. Kasaei
+
+Fig. 6. Learning Strategy Deployment Overview: The agent is first trained in Pybullet to learn the task-to-joint space mapping of the UR5e manipulator.
+This trained policy is then adapted from one simulation to another (Sim-to-Sim) in Gazebo and applied directly to real-world robot scenarios without further
+fine-tuning.
+
+planning, and reinforcement learning-based control to enable safe,
+adaptive, and efficient motion planning for manipulators in complex
+environments. This allows manipulators to achieve goal-oriented tasks
+while autonomously avoiding both static and dynamic obstacles, as
+demonstrated in Fig. 7.
+
+Algorithm 1 Improved PPO Pseudocode
+Orthogonally initialize the actor and critic networks
+Initialize optimizer as Adam with learning rates
+Set 𝜆, 𝑎𝑚𝑎𝑥 = 3.14, clip parameter: 𝜖
+Set AEW parameter: 𝛼 = 7, 𝛽 = 20
+Set Policy Feedback parameter: 𝜂 ∈ [0.6, 0.99]
+for iteration = 1 to max_steps do
+Get 𝑠𝑡 from the environment
+Sample 𝑎𝑡 from the baseline policy 𝜋𝑏𝜃 (𝑎𝑡 |𝑠𝑡 )
+Use 𝒂𝒕 ∼ 𝐴𝐸𝑊 (𝜇𝜃 (𝑠𝑡 ), 𝛿𝜃 ) to publish 𝒂𝒕
+Execute 𝑎𝑡 , get < 𝑠𝑡 , 𝑎𝑡 , 𝜋𝜃 , 𝑟𝑡 , 𝑠𝑡+1 > and store them into buffer 𝐷
+Calculate clipped discount factor 𝛾(𝑠, 𝑎; 𝜂) by Eq. (17)
+𝑇
+𝑛
+∑
+∏
+Compute reward: 𝑅𝜋𝑡 = 𝑟𝑖 𝛾(𝑠, 𝑎; 𝜂)
+𝑖=𝑡
+
+4. Experiments
+In this section, we evaluated our methods in both simulations
+and the real world. Our experiments demonstrated that: (1) The improved PPO surpassed other baselines in performance and robustness across different simulation platforms. (2) The RL-based controller
+achieved precise and stable joint-level control of a robot manipulator. (3) The fast trajectory planner embedded within the proposed
+controller facilitated real-time trajectory planning for the manipulator.
+
+𝑗=𝑡
+
+𝜋 −𝑉𝜋
+Compute advantage function: 𝐴𝜋𝑡 = 𝑟𝑡 + 𝛾𝑉𝑡+1
+𝑡
+Use Eq. (20) to accumulate gradients with respect to 𝜃𝜋
+Use Eq. (21) to accumulate gradients with respect to 𝜃𝑉
+end for
+
+4.1. Experimental setups
+We conducted experiments on the following tasks:
+• Reaching with Obstacle Avoidance: The enhanced PPO was
+trained in Pybullet to expedite training, with the model tested in
+Gazebo to validate the robustness.
+• Motion Planning in Static Obstructed Environments: The manipulator navigated from start to goal, avoiding obstacles in
+varied environments.
+• Motion Planning in Moving Obstacles Environments: The manipulator avoided moving obstacles from start to goal in dynamic
+environments.
+• Reaching the Moving Target with Obstacle Avoidance: The
+manipulator achieved obstacle avoidance while reaching a moving target.
+• Generalization Across Various Manipulators: The enhanced
+PPO algorithm was evaluated on manipulators with different DoF
+to validate its generalization capability for the reaching task.
+
+Algorithm 2 Manipulator Control via Improved PPO
+for number of epochs do
+Set i_epoch as random seed
+Orthogonally initialize the actor and critic networks
+Set 𝜆, maximum action, learning rates, and clip parameter 𝜖
+for number of episodes do
+Set a target position 𝑝𝑡 randomly
+while True do
+Get 𝑠𝑡 from the environment
+Choose the action using 𝒂𝒕 ∼  (𝜇𝜃 (𝑠𝑡 ), 𝛿𝜃 )
+Clip 𝒂𝒕 to ensure safety for the environment
+Execute 𝑎𝑡 , get < 𝑠𝑡 , 𝑎𝑡 , 𝜋𝜃 , 𝑟𝑡 , 𝑠𝑡+1 > and store them into buffer
+𝐷
+end while
+end for
+for every time step 𝑡 do
+for 𝑘 epochs do
+Select a minibatch 𝑏𝑘 in 𝐷
+Utilize Algorithm 1 to update networks
+end for
+end for
+end for
+
+Our experiments utilized a 6-DoF UR5e manipulator, conducted
+on a PC equipped with Ubuntu 20.04, an Intel Xeon i7 processor at
+3.20 GHz, and an NVIDIA RTX 2080 Ti card.
+4.2. Strategy evaluation in reaching tasks
+The experimental workspace was shaped as a sphere with an 85 cm
+radius, excluding a 30 cm radius cylinder at the base of the manipulator. During training, targets were randomly placed within the
+workspace, with three 5 cm-diameter spherical obstacles located near
+the target or the manipulator’s links, serving as areas to avoid (detailed
+in Appendix A). To assess the efficiency of the proposed RL method,
+we investigated the impact of each algorithm component, compared
+strategy performance with baselines, and tested strategy robustness.
+All experiments involved running 1.5 × 104 episodes, each limited to
+100-time steps, totaling 1.5 million steps. To minimize serendipity, we
+consistently ran the algorithms five times with unique random seeds
+for all experiments.
+
+Moreover, to enhance overall system efficiency, the planner integrates a kinodynamic path-searching algorithm, which takes into
+account the manipulator’s dynamic and kinematic constraints. This
+ensures that the trajectories not only avoid obstacles but also respect
+the physical limits of the manipulator. In summary, the fast trajectory planner seamlessly integrates real-time perception, dynamic path
+7
+
+Engineering Applications of Arti cial Intelligence 162 (2025) 112341
+
+Y. Wang and H. Kasaei
+
+Fig. 7. Fast Trajectory Planner: This diagram illustrates the workflow of the fast trajectory planner, which combines real-time perception, B-spline-based
+trajectory optimization, and RL-based control. The system dynamically replans trajectories in response to changes, ensuring safe and efficient navigation during
+reactive tasks.
+
+Fig. 8. Summary of Ablation Experiments: (a) Accumulated reward comparison for PPO with various AE methods across 5 random seeds; (b) PPO with PF
+method compared using 5 random seeds; (c) PPO performance with dual enhancements over 5 seeds. Variance is depicted by shaded areas.
+
+4.2.1. Ablation experiments
+In this round of experiments, we systematically modify various
+components of our model to assess their impacts on performance.
+
+4.2.2. Comparison experiments
+To underscore the benefits of our methodology, we conducted comparative analyses with five SOTA baselines: PPO (Schulman et al.,
+2017), A2C (Mnih et al., 2016), DDPG (Lillicrap et al., 2015), SAC
+(Haarnoja et al., 2018), and TD3 (Dankwa and Zheng, 2019), ensuring
+uniformity in neural network architectures, parameters, state–action
+representations, and reward functions across all benchmarks. Fig. 9
+highlights the superiority of our approach via enhanced performance
+metrics. Notably, the learning curve in (a) showcases our method’s
+distinct advantage, while (b) reveals its significantly higher average
+success rate, consistently surpassing 90% even with strict thresholds
+below 10 mm, confirming its precision and efficiency in trajectory
+tracking. Additionally, the training time comparison in (c) illustrates
+our method’s accelerated convergence rate due to the integrated enhancements, demonstrating that AE and PF not only expedite policy
+improvement but also achieve higher rewards more rapidly. Our approach demonstrates efficiency by reaching fast convergence within 1.5
+million timesteps, outperforming other methods in similar hardware
+and task conditions due to its time efficiency.
+
+Action ensembles. Our evaluation of AE’s impact on convergence is
+presented in Fig. 8(a), which illustrates the convergence rates and
+optimal rewards for various AE methods across different distributions.
+Fig. 8(a) demonstrates that PPO, when augmented with AE, achieves
+higher rewards, indicating enhanced accuracy in the reaching task with
+obstacle avoidance. The AEL variant secures the highest reward across
+all tested distributions. Additionally, the Weibull distribution exhibits
+rapid improvement in the initial phase of the convergence process, even
+though its total accumulated rewards may not be the highest. Furthermore, this suggests that AE enhancements are effective for robotic tasks.
+To identify the optimal approach for various applications, conducting
+experiments tailored to each specific task is essential. Varying parameters across different distributions can influence outcomes. To explore
+this, we conducted extensive ablation studies (detailed in Appendix
+A) that examined how changes in distribution parameters affect the
+mean value intervals. These studies indicate that the AEW method’s
+performance is largely stable despite these variations.
+
+4.2.3. Generalization experiments
+We assessed the robustness of our RL model in the Gazebo simulation environment as shown in Fig. 10, where it consistently demonstrated reliable task performance, as highlighted in the accompanying
+video. Furthermore, to evaluate the efficiency of our proposed model
+across manipulators with varying DoF, we performed experiments on
+several robotic platforms, as shown in Fig. 11. The results indicate that
+our method performs comparably well on manipulators such as the
+Baxter, Franka Emika Panda, Kuka LBR4+, and ABB Yumi, confirming
+its ability to generalize effectively across a wide range of robotic
+systems. Details are available in supplementary videos.
+
+Policy feedback. Fig. 8(b) demonstrates that incorporating PF into PPO
+results in higher rewards compared to the original PPO. From Fig.
+8(c), it is evident that combining AE and PF enhancements significantly
+improves reward outcomes for tasks involving obstacle avoidance.
+Specifically, the PPO_PF_AEW variant achieves the highest accumulated
+rewards, as described in Section 3.2. The AE component addresses the
+challenges of inhibited early exploration and the risk of local optima
+stagnation found in the original PPO, effectively balancing exploration
+and convergence. The PF component, implemented through an adaptive
+clipped discount factor, allows for dynamic adjustment in response
+to policy changes, fostering a more robust and stable learning environment within the framework. These results validate our theoretical
+approach.
+
+4.3. Implementation evaluation in motion planning tasks
+4.3.1. Comparison experiments
+We evaluated our framework against five prevalent planners (Johnson et al., 2023) (RRT, TRRT, RRT*, PRM*, BIT*) using the Open
+8
+
+Engineering Applications of Arti cial Intelligence 162 (2025) 112341
+
+Y. Wang and H. Kasaei
+
+Fig. 9. Summary of Comparison Experiments: (a) Comparison result of accumulated reward utilizing 5 random seeds for our method and other baselines; (b)
+Comparison of success rate on reaching task with obstacles; (c) Comparison result of training time for different methods.
+
+Fig. 10. Trajectory Planning in Gazebo: The top image depicts the path planning process, where gray blocks represent detected obstacles and the red line
+traces the end-effector’s path. The blue sphere marks the target, while the red sphere indicates the manipulator’s current position. The green cube highlights the
+target location.
+
+Fig. 11. Robotic platforms used for evaluating the generalization of the proposed method. The experiments demonstrate our method’s ability to perform effectively
+across a variety of robotic systems.
+
+Fig. 12. Planner Comparison: Results from a single run for each planner across five tasks: Task 1 in an obstacle-free area; Task 2 with two additional obstacles;
+Task 3 in a cluttered scene; Task 4 featuring a moving obstacle near the goal; and Task 5 involving changing the goal as the end-effector nears it.
+
+Motion Planning Library (OMPL) (Sucan et al., 2012), as depicted in
+Fig. 12. The evaluation encompassed five tasks, considering the robot’s
+head and body as obstacles: Task 1 in an obstacle-free area; Task 2 with
+two additional obstacles; Task 3 in a cluttered space; Task 4 featuring a
+moving obstacle near the goal; Task 5 involves changing the goal as the
+end-effector nears it. We assessed planning performance with metrics:
+Length, Time, and Success Rate, and calculated the average values for
+each task and planner based on 100 trials. It is important to note that in
+tasks 1–3, all planners can successfully plan. However, as the difficulty
+increases, tasks 4 and 5 involve dynamic environments where obstacles
+move or targets change suddenly. In such cases, other planners struggle
+to adapt within the OMPL library, whereas our planner is still able to
+complete these tasks.
+
+Fig. 12 shows task comparisons. In static environments (tasks 1–3),
+our planner consistently achieves the shortest end-effector paths from
+start to goal. Details on manipulator states at each waypoint are available in supplementary videos. The planner maintains gradual endeffector orientation changes, beneficial for tasks involving grasping
+and human-like motions. In dynamic environments where traditional
+planners falter, our planner still efficiently plans trajectories in realtime. Table 1 reveals our method’s superiority in finding the quickest,
+shortest trajectories in static environments compared to others. It efficiently integrates 3D environmental data, such as point clouds, to
+outline sampling areas and adapts to dynamic scenarios with moving
+obstacles or targets.
+9
+
+Engineering Applications of Arti cial Intelligence 162 (2025) 112341
+
+Y. Wang and H. Kasaei
+
+Table 1
+Result comparisons of the motion planning experiments using different planners.
+Length (m)
+
+Task1
+Task2
+Task3
+Task4
+Task5
+
+Time (s)
+
+Success rate (%)
+
+RRT
+
+TRRT
+
+RRT*
+
+PRM*
+
+BIT*
+
+Ours
+
+RRT
+
+TRRT
+
+RRT*
+
+PRM*
+
+BIT*
+
+Ours
+
+RRT
+
+TRRT
+
+RRT*
+
+PRM*
+
+BIT*
+
+Ours
+
+2.04
+2.20
+2.33
+7
+7
+
+2.03
+2.13
+2.22
+7
+7
+
+1.88
+2.02
+2.12
+7
+7
+
+1.88
+2.13
+2.06
+7
+7
+
+1.99
+2.11
+1.96
+7
+7
+
+1.52
+1.57
+1.69
+1.72
+1.76
+
+0.19
+0.27
+0.79
+7
+7
+
+0.24
+0.43
+1.04
+7
+7
+
+5.04
+5.06
+5.06
+7
+7
+
+5.05
+5.08
+5.07
+7
+7
+
+2.92
+4.19
+5.08
+7
+7
+
+0.002
+0.004
+0.012
+0.022
+0.013
+
+100%
+99%
+99%
+7
+7
+
+100%
+96%
+98%
+7
+7
+
+100%
+99%
+98%
+7
+7
+
+100%
+98%
+99%
+7
+7
+
+100%
+100%
+100%
+7
+7
+
+100%
+100%
+100%
+100%
+100%
+
+5. Discussion
+
+4.3.2. Motion planning in real world
+We integrated the proposed method into our robot for motion
+planning. Fig. 13 showcases its navigation capabilities in complex
+environments. The top row (left) illustrates a task with no obstacles,
+where our method moves directly from A to B in the shortest possible
+distance. The middle image shows a task where obstacles increase in
+real-time as the manipulator moves, but our planner ensures a safe
+path. The right image demonstrates a reactive task where the planner
+quickly responds to a person approaching the manipulator, highlighting
+its real-time planning capability. The bottom row depicts a scenario
+where an obstacle suddenly appears, and as the end-effector nears the
+goal, the goal changes. Despite these challenges, our planner plans
+successfully. Each experiment was conducted over five times, and the
+planner consistently executed successfully, given stable perception.
+Further details are provided in an accompanying video.
+
+Designing a specialized trajectory planner for manipulators capable
+of executing complex real-world tasks remains a significant challenge.
+In this section, we analyze how the proposed framework addresses
+these challenges and discuss our findings. Firstly, our perception-aware,
+B-spline-optimized kinodynamic planner provides time-parameterized
+trajectories that respect kinematic and dynamic constraints while enabling on-the-fly replanning. Empirically, Section 4 shows competitive
+path length and planning time in static scenes, and successful execution
+in dynamic scenes where classical sampling planners struggle. The
+waypoint interface further standardizes the handoff from task space to
+the joint-space controller, easing deployment across different arms. Secondly, the proposed RL controller directly maps task-space waypoints
+to safe joint commands without requiring explicit inverse kinematics,
+which is advantageous near kinematic singularities or in clutter. In
+aggregate, the controller sustains accurate reaching while maintaining
+link safety, as evidenced by high success rates under tight thresholds. Finally, the AE component smooths action sampling and reduces
+variance, accelerating convergence without suppressing exploration.
+The PF mechanism introduces confidence-aware critic updates that
+better align actor and value learning. Ablations show consistent gains
+from each module; in combination, AE+PF achieves higher cumulative
+reward, faster training, and more stable performance in dynamic or
+partially observable conditions.
+In summary, the proposed planner–controller stack provides a fast,
+manipulator-specific trajectory generation pipeline coupled with a reinforcement learning controller tailored for precise, collision-aware
+reaching. By stabilizing PPO through the integration of AE and PF, the
+framework achieves improved efficiency, robustness, and adaptability
+for real-time manipulation tasks.
+
+4.4. Failure cases
+In our real-robot experiments, we observed several distinct failure
+modes, which can be categorized into three primary types:
+Perception Failures due to Self-Occlusion: During dynamic tasks,
+the manipulator itself sometimes occludes key parts of the scene. This
+issue arises because our Kinect sensor is mounted at a fixed head
+position, leading to partial or total blockage of the scene when the
+arm moves. This occlusion can degrade the quality of the environment
+map and affect motion planning. Possible solutions include integrating
+multi-view or external camera setups (e.g., shoulder- or wrist-mounted
+RGB-D sensors) to reduce blind spots; implementing occlusion-aware
+perception pipelines that exclude the manipulator from segmentation
+or maintain a dynamic visibility map; and using partial map updates
+or temporal smoothing to retain information about occluded areas.
+
+6. Conclusions
+
+Reactive Planning Limitations with Moving Obstacles: A second
+category of failure occurs when the end-effector’s current pose becomes
+too close to a moving obstacle before the system has time to respond.
+This is particularly problematic when the obstacle’s behavior is delayed
+or not predictable, resulting in invalid or unsafe trajectories. Potential
+solutions: Potential strategies include incorporating predictive models
+of obstacle motion to anticipate movements and re-plan in advance;
+increasing the replanning frequency or employing hierarchical planners
+capable of responding more quickly at different levels (e.g., reactive
+control for short-term avoidance); and including safety buffers around
+moving entities during path planning to ensure proactive clearance.
+
+This paper presents a fast trajectory planning system for a 6-DoF
+manipulator. The fast trajectory planner integrates vision-based trajectory planning in task space with a controller for joint-level obstacle
+avoidance, based on reinforcement learning. For trajectory planning,
+we leverage FSA-augmented 3D mapping to enhance environmental
+perception and integrate kinodynamic path searching with B-splinebased optimization, ensuring the generated trajectories are both efficient and safe. In the case of trajectory tracking, we propose an
+innovative RL-based controller that incorporates two significant advancements within the PPO framework. First, we rigorously evaluate
+the implementation of action ensembles across diverse distributions
+through comprehensive ablation studies and comparative analysis. Second, the integration of policy feedback improves reward acquisition
+and accelerates convergence, effectively shortening the training time.
+To validate the effectiveness of our method, we conduct extensive sets of simulations and real-world experiments. We compare our
+method with five other planners, demonstrating that our method consistently achieved the shortest trajectories at the fastest speeds in static
+environments. Additionally, our planner performs effectively in dynamic and complex tasks, dynamically navigating through obstacles in
+various environments. In the future, we plan to explore learning-based
+
+Goal-Change Failures due to Spatial–Temporal Constraints: The
+third failure type arises during the goal-changing task. When the manipulator is already near the original goal and a sudden change occurs,
+there is often insufficient time to re-plan a trajectory before execution
+completes. This reflects the lag between perception, planning, and
+actuation. Potential solutions: Potential strategies include incorporating
+fast-switchable motion primitives that can adapt execution mid-flight,
+maintaining low-latency planning pipelines or fallback reactive policies
+for nearby goal shifts, and introducing uncertainty-aware planning
+methods that anticipate possible changes and prepare contingencies.
+10
+
+Engineering Applications of Arti cial Intelligence 162 (2025) 112341
+
+Y. Wang and H. Kasaei
+
+Fig. 13. Motion planning experiments in the real world: The top-row, from left to right, shows reaching from A (white plate) to B (green plate), obstacle addition
+during movement. The lower-row shows reacting to an approaching person, the moving obstacle and changing the goal pose during execution.
+Table A.2
+UR5e DH parameters (radians).
+
+replanning strategies to replace heuristic triggers, enabling more adaptive and efficient responses in dynamic environments. Incorporating
+lightweight model-based components into our model-free framework
+may enhance data efficiency and improve the feasibility of generated
+motions. Furthermore, integrating our approach with high-level task
+and motion planning (TAMP) frameworks could support more complex, sequential behaviors such as grasp–place–regrasp in real-world
+scenarios.
+
+𝑖
+
+𝛼𝑖−1
+
+𝑎𝑖−1 [m]
+
+𝑑𝑖 [m]
+
+𝜃𝑖 [rad]
+
+1
+2
+3
+4
+5
+6
+
+𝜋
+2
+
+0
+−0.425
+−0.3922
+0
+0
+0
+
+0.1625
+0
+0
+0.1333
+0.0997
+0.0996
+
+(−2𝜋, 2𝜋)
+(−2𝜋, 2𝜋)
+(−2𝜋, 2𝜋)
+(−2𝜋, 2𝜋)
+(−2𝜋, 2𝜋)
+(−2𝜋, 2𝜋)
+
+0
+0
+𝜋
+2
+
+− 𝜋2
+0
+
+CRediT authorship contribution statement
+The FK defines the mapping from the robot’s joint configuration to
+the pose of its end-effector. In this work, the FK model of the UR5e manipulator is formulated using the standard Denavit–Hartenberg (D–H)
+convention, with the parameters listed in Table A.2. These parameters
+specify the relative position and orientation between consecutive links
+in the kinematic chain. The transformation from the (𝑖−1)-th link frame
+to the 𝑖th link frame is expressed as:
+
+Yongliang Wang: Writing – original draft, Software, Methodology,
+Conceptualization. Hamidreza Kasaei: Writing – review & editing,
+Supervision, Software.
+Declaration of competing interest
+The authors declare that they have no known competing financial interests or personal relationships that could have appeared to
+influence the work reported in this paper.
+
+𝑖−1
+𝑖 𝑇 = Trot 𝑧 (𝜃𝑖 ) Transl𝑧 (𝑑𝑖 ) Transl𝑥 (𝑎𝑖 ) Trot 𝑥 (𝛼𝑖 ),
+
+(A.1)
+
+where Trot and Transl denote rotation and translation operations, respectively, around the indicated axes. The complete FK from the robot
+base frame 𝑏 to the end-effector frame 𝑒 is obtained by chaining these
+transformations:
+
+Acknowledgments
+We thank the Center for Information Technology of the University
+of Groningen for their support and for providing access to the Hábrók
+high-performance computing cluster.
+
+𝑏
+𝑒𝑇 =
+
+6
+∏
+
+𝑖−1
+𝑖 𝑇 (𝑎𝑖 , 𝛼𝑖 , 𝑑𝑖 , 𝜃𝑖 ),
+
+(A.2)
+
+𝑖=1
+
+where 𝜃𝑟 (𝑡) = [𝜃1 (𝑡), … , 𝜃6 (𝑡)] is the robot’s joint configuration vector.
+The UR5e features 6 revolute joints, 𝐪 = (𝑞1 , 𝑞2 , 𝑞3 , 𝑞4 , 𝑞5 , 𝑞6 ). These
+parameters, combined with the D–H convention, allow the analytical
+computation of the end-effector pose. Formally, FK is expressed as:
+
+Appendix A. Appendix section
+This appendix primarily elaborates on the details of the paper.
+Initially, it delves into the kinematic model of the robot and computation of errors in state representation within the enhanced Proximal Policy Optimization (PPO) algorithm. Subsequently, it explains
+the methodology for calculating distances between links and obstacles. It then presents the training workspace for a 6-degree-of-freedom
+(DoF) manipulator across all evaluated algorithms. Furthermore, results
+from ablation studies on Action Ensembles with various distributions
+are displayed, illustrating the impact of different hyperparameters on
+performance for each distribution.
+
+𝐩 = 𝑓 (𝐪),
+
+(A.3)
+
+where 𝑓 ∶ R𝑛 → R𝑚 maps the 𝑛 joint coordinates to an 𝑚-dimensional
+task-space pose vector, typically comprising both Cartesian position and
+orientation.
+In our framework, FK serves as a critical interface between jointspace control and Cartesian-space task objectives, fulfilling three primary roles:
+• State representation: Computing the current end-effector pose
+for inclusion in the observation vector.
+• Reward shaping: Evaluating the pose error with respect to the
+target and incorporating it into the reward function.
+• Task evaluation: Verifying during testing whether the final pose
+meets the target within a specified tolerance.
+
+A.1. Kinematic model
+The experimental platform in this study is the Universal Robots
+UR5e, an anthropomorphic manipulator widely used in industry. The
+UR5e features 6 DoF, a maximum payload capacity of 5 kg, and a
+reach of 850 mm, allowing accurate positioning of the end-effector in
+arbitrary poses within its workspace. In our framework, the RL policy
+is designed to output the desired joint positions for all 𝑛 joints directly,
+such that the action at time step 𝑡 is represented as 𝒂𝑡 = 𝒒 𝑡 ∈ R𝑛 . This
+design choice removes the need for intermediate inverse kinematics
+(IK) solvers or velocity-based differential control during deployment,
+streamlining the control pipeline. The corresponding end-effector pose,
+encompassing both position and orientation, is then obtained through
+the conventional forward kinematics (FK) formulation (Diaz et al.,
+2025).
+
+A.2. Pose error calculation
+The state is represented as:
+𝒔𝑡 =< 𝒒 𝑡 , 𝒑𝑒 , 𝒑𝑡 , 𝒆𝒓𝒓𝒐𝒓, 𝒅 𝑜𝑏𝑠 >
+
+(A.4)
+
+The 𝒆𝒓𝒓𝒐𝒓 vector measures the difference between the end-effector and
+the target, integrating the sum of distance errors from three points defined along orthogonal axes and the orientation error. The computation
+proceeds as follows:
+11
+
+Engineering Applications of Arti cial Intelligence 162 (2025) 112341
+
+Y. Wang and H. Kasaei
+
+A.2.1. Generating tri-point representations for target and end-effector along
+orthogonal axes
+To describe the process mathematically for generating three points
+on both the target and the end-effector. As depicted in Fig. A.14, the
+following steps are outlined:
+
+1. Calculate the dot product of 𝐪𝐮𝐚𝐭𝟏 and 𝐪𝐮𝐚𝐭𝟐.
+dot_product = 𝐪𝐮𝐚𝐭𝟏 ⋅ 𝐪𝐮𝐚𝐭𝟐
+
+2. Ensure the dot product is within the range [−1, 1]to account for
+floating-point inaccuracies.
+
+1. Convert quaternion to Euler angles. Convert the orientation of both
+the target and the end-effector from quaternions to Euler angles (roll
+𝜙, pitch 𝜃, and yaw 𝜓):
+Quaternion → (𝜙, 𝜃, 𝜓)
+
+dot_product = clip(dot_product, −1.0, 1.0)
+
+(A.5)
+
+0
+cos(𝜙)
+sin(𝜙)
+
+0 ⎤
+− sin(𝜙)⎥
+⎥
+cos(𝜙) ⎦
+
+angle_diff = 2 ⋅ arccos(dot_product)
+
+0
+1
+0
+
+sin(𝜃) ⎤
+0 ⎥
+⎥
+cos(𝜃)⎦
+
+(A.6)
+
+− sin(𝜓)
+cos(𝜓)
+0
+
+0⎤
+0⎥
+⎥
+1⎦
+
+𝛥𝜃 = min(|𝜃2 − 𝜃1 |, 2𝜋 − |𝜃2 − 𝜃1 |)
+
+(A.18)
+
+𝛥𝜃 = |𝜃2 − 𝜃1 |
+
+(A.19)
+
+If 𝛥𝜃 > 𝜋, then 𝛥𝜃 = 2𝜋 − 𝛥𝜃
+
+(A.20)
+
+(A.7)
+
+Yaw rotation matrix 𝑅𝜓 :
+⎡cos(𝜓)
+𝑅𝜓 = ⎢ sin(𝜓)
+⎢
+⎣ 0
+
+(A.17)
+
+4. Compute the shortest angular difference 𝛥𝜃 between two angles, 𝜃1 = 0
+and 𝜃2 = angle_diff, while ensuring the result is within the range [0, 𝜋].
+
+Pitch rotation matrix 𝑅𝜃 :
+⎡ cos(𝜃)
+𝑅𝜃 = ⎢ 0
+⎢
+⎣− sin(𝜃)
+
+(A.16)
+
+3. Determine the angle difference.
+
+2. Calculate rotation matrices. Construct the following rotation matrices
+for roll, pitch, and yaw based on Euler angles:
+Roll rotation matrix 𝑅𝜙 :
+⎡1
+𝑅𝜙 = ⎢ 0
+⎢
+⎣0
+
+(A.15)
+
+Thus, the expression for calculating the shortest angular difference
+in radians between two quaternions is:
+{
+|𝜃2 − 𝜃1 |
+if |𝜃2 − 𝜃1 | ≤ 𝜋
+𝛥𝜃 =
+(A.21)
+2𝜋 − |𝜃2 − 𝜃1 | if |𝜃2 − 𝜃1 | > 𝜋
+
+(A.8)
+
+3. Generate points. For each rotation (roll, pitch, and yaw), calculate
+a point along the respective axis at a distance 𝑑 from the position 𝐩
+(target or end-effector position):
+𝐩𝜙 = 𝐩 + 𝑑 ⋅ 𝑅𝜙 [∶, 0]
+
+(A.9)
+
+𝐩𝜃 = 𝐩 + 𝑑 ⋅ 𝑅𝜃 [∶, 1]
+
+(A.10)
+
+𝐩𝜓 = 𝐩 + 𝑑 ⋅ 𝑅𝜓 [∶, 2]
+
+(A.11)
+
+where 𝜃2 = 2 ⋅ arccos(dot_product) and 𝜃1 = 0.
+Ultimately, the error vector, 𝒆𝒓𝒓𝒐𝒓, is computed as 𝒆𝒓𝒓𝒐𝒓 = (𝐷𝜙 +
+𝐷𝜃 + 𝐷𝜓 , 𝛥𝜃), encapsulating both the cumulative distance discrepancies
+along the orthogonal axes and the angular difference.
+A.3. Distances between links and obstacles
+The 𝒅 𝑜𝑏𝑠 in state representation (Eq. (1)) is the shortest distance
+between obstacles and links in space. As depicted in Fig. A.14(b) and
+(c), to calculate the distance between the obstacle and each link in joint
+space, we transform it into a geometric problem to find the shortest
+distance between any point in space and different links. We provide an
+example in Fig. A.14(b) to make it clearer. Let a 3D line be specified
+by 2 points, 𝑝1 = (𝑥1 , 𝑦1 , 𝑧1 ) and 𝑝2 = (𝑥2 , 𝑦2 , 𝑧2 ), where ⋅ represents the
+dot product. Therefore, a vector along the line is given by the following
+equation:
+
+A.2.2. Computing distances between corresponding points
+Then calculate the distance between the corresponding points:
+1. Calculate distances. Compute the Euclidean distance between corresponding points generated for the target and the end-effector:
+Distance between points along roll axis 𝐷𝜙 , pitch axis 𝐷𝜃 , and yaw
+axis 𝐷𝜓 :
+𝐷𝜙 = ‖𝐩𝜙,end_effector − 𝐩𝜙,target ‖
+
+(A.12)
+
+𝐷𝜃 = ‖𝐩𝜃,end_effector − 𝐩𝜃,target ‖
+
+(A.13)
+
+𝐷𝜓 = ‖𝐩𝜓,end_effector − 𝐩𝜓,target ‖
+
+(A.14)
+
+⎡𝑥1 + (𝑥2 − 𝑥1 )𝑡⎤
+𝒗 = ⎢ 𝑦1 + (𝑦2 − 𝑦1 )𝑡 ⎥
+⎢
+⎥
+⎣ 𝑧1 + (𝑧2 − 𝑧1 )𝑡 ⎦
+
+(A.22)
+
+The squared distance between a point on the line with parameter 𝑡
+and a point 𝑝0 = (𝑥0 , 𝑦0 , 𝑧0 ) is therefore:
+
+Here, 𝐩 represents the position vector, 𝑑 is the predefined distance from
+the position to the point, and 𝑅𝜙 [∶, 0], 𝑅𝜃 [∶, 1], 𝑅𝜓 [∶, 2] represent the
+column vectors of the rotation matrices corresponding to the roll, pitch,
+and yaw axes, respectively. The distances 𝐷𝜙 , 𝐷𝜃 , and 𝐷𝜓 quantify
+the spatial discrepancy between the target and end-effector orientations
+and positions in three-dimensional space.
+
+𝑑 2 = [(𝑥1 − 𝑥0 ) + (𝑥2 − 𝑥1 )𝑡]2
++[(𝑦1 − 𝑦0 ) + (𝑦2 − 𝑦1 )𝑡]2
+
+(A.23)
+
++[(𝑧1 − 𝑧0 ) + (𝑧2 − 𝑧1 )𝑡]2
+Set 𝑑(𝑑 2 )∕𝑑𝑡 = 0 and solve for 𝑡 to obtain the shortest distance:
+
+A.2.3. Calculating the shortest angular difference between quaternions for
+target and end-effector
+To steer the learning strategy towards achieving the target orientation, the angular difference between the target and the end-effector
+is incorporated. The formula for calculating the shortest angular difference between two quaternions, 𝐪𝐮𝐚𝐭𝟏 and 𝐪𝐮𝐚𝐭𝟐, is mathematically
+delineated as follows:
+
+𝒕=−
+
+(𝑥1 − 𝑥0 ) ⋅ (𝑥2 − 𝑥1 )
+|𝑥2 − 𝑥1 |2
+
+(A.24)
+
+The shortest distance can then be calculated by plugging Eq. (A.24)
+back into Eq. (A.23). Thus, as shown on the right side of Fig. A.14(c),
+we consider each link of the robot as the line and the obstacle as the
+point. We then calculate the shortest distance between every obstacle
+and link.
+12
+
+Engineering Applications of Arti cial Intelligence 162 (2025) 112341
+
+Y. Wang and H. Kasaei
+
+Fig. A.14. (a) The difference calculation between the end-effector and the target, integrating the sum of distance errors from three points defined along orthogonal
+axes. (b) Distance between a point and a space line. (c) 𝒅 𝑜𝑏𝑠 is the obstacle (blue) to 5-link distance.
+
+Fig. A.15. Workspace and Summary of Ablation Studies with Varying 𝛼: The red line represents 𝛼 = 3, turquoise denotes 𝛼 = 5, and orange signifies 𝛼 = 7, across
+5 random seeds.
+
+where 𝛽 represents the parameter of the Poisson distribution. As
+shown in Fig. A.15(c), we tested three different 𝛼.
+• AE with Beta Distribution (AEB): Beta distribution for sample
+selection, defined specifically as follows:
+
+A.4. Workspace
+As shown in Fig. A.15(a), the experimental workspace takes the
+form of a sphere with a radius of 85 cm but excludes a 30 cm radius
+cylinder at the base of the robot. During training, targets are randomly
+located within the workspace, and three 5 cm-diameter spherical obstacles are positioned either near the target or the manipulator’s links to
+represent regions to avoid in joint space. Obstacle spheres are randomly
+spawned within a quarter-spherical annulus, centered at the target,
+with the major and minor radii of 60 cm and 15 cm, respectively.
+
+where 𝛼 serves as the hyper-parameter influencing the rate of
+convergence. with 𝑗 varying from 1 up to but not including 𝑖.
+𝑒𝑛 and 𝑒𝑎 represent the counts of the current and total episodes,
+respectively. As shown in Fig. A.15(b), we tested three different
+𝛼.
+• AE with Poisson Distribution (AEP): Poisson distribution for sample selection, defined specifically as follows:
+𝑒
+𝑖 ∼ 𝑐𝑙𝑖𝑝(𝑃 𝑜𝑖𝑠𝑠𝑜𝑛(𝛽), 1, 𝛽), 𝛽 = 1 + 𝛼 𝑛
+(A.26)
+𝑒𝑎
+𝑗
+
+𝑒
+𝑎=1+𝛼 𝑛
+𝑒𝑎
+
+(A.29)
+
+𝑒
+𝑏=1+𝛽 𝑛
+𝑒𝑎
+𝒂𝑡 = 𝑚𝑒𝑎𝑛(𝒂𝑡,𝑗 )
+𝑗
+
+(A.30)
+
+where 𝑎 and 𝑏 represent the parameters of the Beta distribution. 𝛼
+and 𝛽 are the hyper-parameters influencing the convergence rate.
+As shown in Fig. A.15(d), we tested three different 𝛼.
+• AE with Exponential Distribution (AEE): Exponential distribution
+for sample selection, defined specifically as follows:
+𝑒
+𝑖 ∼ 𝑐𝑙𝑖𝑝(𝐸𝑥𝑝(𝜆), 1, 𝜆), 𝜆 = 1∕(1 + 𝛼 𝑛 )
+(A.31)
+𝑒𝑎
+
+• AE with Linear (AEL): Linear improvement for sample selection,
+defined specifically as follows:
+𝑒
+𝑖 = 1 + 𝛼 𝑛 , 𝒂𝑡,𝑗 ∼ 𝑁(𝜇𝜃 (𝑠𝑡 ), 𝛿𝜃 ), 𝒂𝑡 = 𝑚𝑒𝑎𝑛(𝒂𝑡,𝑗 )
+(A.25)
+𝑗
+𝑒𝑎
+
+𝒂𝑡 = 𝑚𝑒𝑎𝑛(𝒂𝑡,𝑗 )
+
+(A.28)
+
+𝒂𝑡,𝑗 ∼ 𝑁(𝜇𝜃 (𝑠𝑡 ), 𝛿𝜃 ),
+
+A.5. Action ensembles ablation experiments
+
+𝒂𝑡,𝑗 ∼ 𝑁(𝜇𝜃 (𝑠𝑡 ), 𝛿𝜃 ),
+
+𝑖 ∼ 𝑐𝑙𝑖𝑝(𝐵𝑒𝑡𝑎(𝑎, 𝑏), 1, 𝑎)
+
+𝒂𝑡,𝑗 ∼ 𝑁(𝜇𝜃 (𝑠𝑡 ), 𝛿𝜃 ),
+
+𝒂𝑡 = 𝑚𝑒𝑎𝑛(𝒂𝑡,𝑗 )
+𝑗
+
+(A.32)
+
+where 𝜆 represents the parameter of the Exponential distribution,
+𝛼 is the hyper-parameters influencing the convergence rate. As
+shown in Fig. A.15(e), we tested three different 𝛼.
+• AE with Weibull Distribution (AEW): Weibull distribution for
+sample selection, defined specifically as follows:
+
+(A.27)
+13
+
+𝑖 ∼ 𝑐𝑙𝑖𝑝(𝑊 𝑒𝑖𝑏𝑢𝑙𝑙(𝑘, 𝜆), 1, 𝜆)
+
+(A.33)
+
+𝑒
+𝑘=1+𝛼 𝑛
+𝑒𝑎
+
+(A.34)
+
+𝑒
+𝜆=1+𝛽 𝑛
+𝑒𝑎
+
+Engineering Applications of Arti cial Intelligence 162 (2025) 112341
+
+Y. Wang and H. Kasaei
+
+𝒂𝑡,𝑗 ∼ 𝑁(𝜇𝜃 (𝑠𝑡 ), 𝛿𝜃 ),
+
+𝒂𝑡 = 𝑚𝑒𝑎𝑛(𝒂𝑡,𝑗 )
+𝑗
+
+1. Adaptive Exploration Control: The tunable shape parameter 𝑘
+in the Weibull distribution enables AEW to modulate exploration
+intensity over time. As mentioned above, 𝑘 < 1 encourages broad
+exploration, while 𝑘 > 1 supports focused convergence. This
+flexibility allows AEW to adapt naturally to different phases of
+training. Our learning curve in Fig. 8(a) and stability analysis in
+Fig. A.15(f) illustrate this adaptive behavior.
+2. Stability Across Hyperparameters: Compared to other distributions like Beta or Poisson, AEW exhibits lower sensitivity to hyperparameter variations, especially in 𝛼. As shown in Fig. A.15(f),
+performance remains consistent across different 𝛼 values, making AEW more robust and practical for real-world systems where
+hyperparameter tuning is often expensive or impractical.
+3. Smooth Uncertainty Reduction: By using Weibull-guided sampling in the ensemble, AEW facilitates a gradual reduction of
+policy uncertainty, avoiding abrupt changes in action selection.
+This leads to smoother learning curves and helps prevent convergence to suboptimal local minima, a critical feature for robotic
+control tasks that require precision and stability.
+4. Empirical Advantage in Early and Mid Training Phases: As
+demonstrated in our ablation study (Section 4, Fig. 8), AEW
+leads to faster learning in the early training phase and sustains
+high performance throughout. This is particularly valuable in
+high-dimensional trajectory planning tasks where sample efficiency and early progress are essential.
+
+(A.35)
+
+where 𝑘 and 𝜆 represent the parameters of the Weibull distribution. 𝛼 and 𝛽 are the hyperparameters influencing the convergence rate. As shown in Fig. A.15(f), we tested three different
+𝛼.
+As illustrated in Fig. A.15(b)–(f), the performance of AEW method
+appears largely consistent across different distribution parameter variations.
+Theoretical Comparison Across Distributions: To further understand why the Weibull-based AE performs best among the proposed
+action ensemble variants, we provide a theoretical comparison based on
+their distributional properties and alignment with key demands of reinforcement learning, balancing exploration and exploitation, supporting
+adaptive learning schedules, and ensuring stable convergence.
+• Linear (AEL): Offers deterministic weighting growth based on
+estimated advantage. While simple and easy to tune, it lacks
+stochasticity and diversity in action sampling. This can lead to
+overconfidence in early-stage suboptimal policies and poor exploration in complex or noisy environments.
+• Poisson (AEP): Models discrete count-based sampling around a
+rate parameter 𝛽. However, the distribution’s support is nonnegative integers with fixed mean–variance coupling Var(𝑋) =
+E[𝑋], making it relatively rigid. Its symmetry and limited skew
+control restrict nuanced adaptation of action weights during different learning phases.
+• Beta (AEB): A flexible continuous distribution on [0, 1] controlled
+by shape parameters 𝑎 and 𝑏. It offers a range of modes (e.g., Ushape, unimodal) depending on parameter values. However, it
+lacks an explicit exponential tail, which can be useful for controlling long-shot exploration, and requires careful parameter
+balancing to avoid biasing weight allocation prematurely.
+• Exponential (AEE): A memoryless distribution defined by a single rate parameter 𝜆, encouraging consistent exploration. While
+beneficial early on, its fixed shape (constant right-skew) cannot
+be adjusted to favor exploitation in later training stages, limiting
+convergence speed.
+• Weibull (AEW): Extends the exponential by introducing a shape
+parameter 𝑘, enabling precise control over tail behavior and
+skewness:
+
+Appendix B. Supplementary data
+Supplementary material related to this article can be found online
+at https://doi.org/10.1016/j.engappai.2025.112341.
+Data availability
+Data will be made available on request.
+
+References
+Aljalbout, E., Chen, J., Ritt, K., Ulmer, M., Haddadin, S., 2021. Learning vision-based
+reactive policies for obstacle avoidance. In: Conference on Robot Learning. PMLR,
+pp. 2040–2054.
+An, G., Moon, S., Kim, J.-H., Song, H.O., 2021. Uncertainty-based offline reinforcement
+learning with diversified q-ensemble. Adv. Neural Inf. Process. Syst. 34, 7436–7447.
+Bhattacharya, S., Likhachev, M., Kumar, V., 2012. Topological constraints in
+search-based robot path planning. Auton. Robots 33, 273–290.
+Chen, W., Rojas, N., 2024. TraKDis: A transformer-based knowledge distillation approach for visual reinforcement learning with application to cloth manipulation.
+IEEE Robot. Autom. Lett.
+Dai, J., Zhang, Y., Deng, H., 2023. Novel potential guided bidirectional rrt* with direct
+connection strategy for path planning of redundant robot manipulators in joint
+space. IEEE Trans. Ind. Electron.
+Dankwa, S., Zheng, W., 2019. Twin-delayed ddpg: A deep reinforcement learning
+technique to model a continuous movement of an intelligent robot agent. In:
+Proceedings of the 3rd International Conference on Vision, Image and Signal
+Processing. pp. 1–5.
+Diaz, M., Ferrer, M.A., Quintana, J.J., Wolniakowski, A., Trochimczuk, R., Miatliuk, K.,
+Castellano, G., Vessio, G., 2025. Neural network modelling of kinematic and
+dynamic features for signature verification. Pattern Recognit. Lett. 187, 130–136.
+Gan, Y., Yan, R., Wu, Z., Xing, J., 2024. Reflective policy optimization. In: Proceedings
+of the 41st International Conference on Machine Learning. pp. 14471–14490.
+Ghasemipour, K., Gu, S.S., Nachum, O., 2022. Why so pessimistic? estimating uncertainties for offline rl through ensembles, and why their independence matters. Adv.
+Neural Inf. Process. Syst. 35, 18267–18281.
+Gu, Y., Cheng, Y., Chen, C.P., Wang, X., 2021. Proximal policy optimization with policy
+feedback. IEEE Trans. Syst. Man Cybern.: Syst.
+Haarnoja, T., Zhou, A., Abbeel, P., Levine, S., 2018. Soft actor-critic: Off-policy maximum entropy deep reinforcement learning with a stochastic actor. In: International
+Conference on Machine Learning. PMLR, pp. 1861–1870.
+Jaillet, L., Siméon, T., 2008. Path deformation roadmaps: Compact graphs with useful
+cycles for motion planning. Int. J. Robot. Res. 27 (11–12), 1175–1188.
+Ji, H., Xie, H., Wang, C., Yang, H., 2023. E-RRT*: Path planning for hyper-redundant
+manipulators. IEEE Robot. Autom. Lett.
+
+– For 𝑘 < 1, AEW produces heavy right-skew, favoring small
+weights for most actions and large weights for a few, enhancing early-stage exploration.
+– For 𝑘 > 1, the distribution becomes left-skewed, concentrating weights on high-advantage actions to promote exploitation and convergence.
+– At 𝑘 = 1, it recovers the exponential, naturally bridging both
+phases.
+This adaptability allows AEW to transition from exploration to exploitation across training epochs smoothly. Additionally, Weibull’s
+continuous support and tunable scale parameter 𝜆 allow better
+alignment with normalized advantage values. Its controlled tail
+behavior also mitigates instability from assigning excessively high
+weights to outlier actions.
+Overall, AEW uniquely supports a dynamic action weighting scheme
+that evolves with the agent’s confidence, offering temporal adaptivity,
+distributional expressiveness, and stability, key traits not jointly present
+in other tested distributions.
+Based on our theoretical understanding and empirical findings, we
+attribute the superior performance of AEW to the following reasons:
+14
+
+Engineering Applications of Arti cial Intelligence 162 (2025) 112341
+
+Y. Wang and H. Kasaei
+Johnson, J.J., Qureshi, A.H., Yip, M.C., 2023. Learning sampling dictionaries for
+efficient and generalizable robot motion planning with transformers. IEEE Robot.
+Autom. Lett.
+Kirner, A., Ott, C., 2024. Impact analysis for the planning of targeted non-slippage
+impacts of robot manipulators. IEEE Robot. Autom. Lett.
+Kuffner, J., LaValle, S., 2000. RRT-connect: An efficient approach to single-query
+path planning. In: Proceedings 2000 ICRA. Millennium Conference. IEEE International Conference on Robotics and Automation. Symposia Proceedings (Cat.
+No.00CH37065), vol. 2, pp. 995–1001. http://dx.doi.org/10.1109/ROBOT.2000.
+844730.
+Kumar, V., Hoeller, D., Sundaralingam, B., Tremblay, J., Birchfield, S., 2021. Joint
+space control via deep reinforcement learning. In: 2021 IEEE/RSJ International
+Conference on Intelligent Robots and Systems. IROS, IEEE, pp. 3619–3626.
+Lee, S., Seo, Y., Lee, K., Abbeel, P., Shin, J., 2022. Offline-to-online reinforcement
+learning via balanced replay and pessimistic q-ensemble. In: Conference on Robot
+Learning. PMLR, pp. 1702–1712.
+Li, X., Liu, H., Dong, M., 2021. A general framework of motion planning for redundant
+robot manipulator based on deep reinforcement learning. IEEE Trans. Ind. Inform.
+18 (8), 5253–5263.
+Lillicrap, T.P., Hunt, J.J., Pritzel, A., Heess, N., Erez, T., Tassa, Y., Silver, D.,
+Wierstra, D., 2015. Continuous control with deep reinforcement learning. arXiv
+preprint arXiv:1509.02971.
+Merikh Nejadasl, A., Achaoui, J., El Makrini, I., Van De Perre, G., Verstraten, T.,
+Vanderborght, B., 2024. Ergonomically optimized path-planning for industrial
+human–robot collaboration. Int. J. Robot. Res. 02783649241235670.
+Mnih, V., Badia, A.P., Mirza, M., Graves, A., Lillicrap, T., Harley, T., Silver, D.,
+Kavukcuoglu, K., 2016. Asynchronous methods for deep reinforcement learning.
+In: International Conference on Machine Learning. PMLR, pp. 1928–1937.
+Molchanov, A., Chen, T., Hönig, W., Preiss, J.A., Ayanian, N., Sukhatme, G.S.,
+2019. Sim-to-(multi)-real: Transfer of low-level robust control policies to multiple
+quadrotors. In: 2019 IEEE/RSJ International Conference on Intelligent Robots and
+Systems. IROS, IEEE, pp. 59–66.
+Nishio, T., Zhao, M., Okada, K., Inaba, M., 2023. Design, control, and motion-planning
+for a root-perching rotor-distributed manipulator. IEEE Trans. Robot.
+Rösmann, C., Hoffmann, F., Bertram, T., 2015. Planning of multiple robot trajectories
+in distinctive topologies. In: 2015 European Conference on Mobile Robots. ECMR,
+IEEE, pp. 1–6.
+
+Rösmann, C., Hoffmann, F., Bertram, T., 2017. Integrated online trajectory planning
+and optimization in distinctive topologies. Robot. Auton. Syst. 88, 142–153.
+Saccuti, A., Monica, R., Aleotti, J., 2023. PROTAMP-RRT: A probabilistic integrated task
+and motion planner based on RRT. IEEE Robot. Autom. Lett. 8 (12), 8398–8405.
+Schulman, J., Wolski, F., Dhariwal, P., Radford, A., Klimov, O., 2017. Proximal policy
+optimization algorithms. arXiv preprint arXiv:1707.06347.
+Sucan, I.A., Moll, M., Kavraki, L.E., 2012. The open motion planning library. IEEE
+Robot. Autom. Mag. 19 (4), 72–82.
+Wang, H., Li, H., Zhou, B., Gao, F., Shen, S., 2024. Impact-aware planning and control
+for aerial robots with suspended payloads. IEEE Trans. Robot.
+Wang, S., Zheng, X., Cao, Y., Zhang, T., 2021. A multi-target trajectory planning of
+a 6-dof free-floating space robot via reinforcement learning. In: 2021 IEEE/RSJ
+International Conference on Intelligent Robots and Systems. IROS, IEEE, pp.
+3724–3730.
+Ze, Y., Liu, Y., Shi, R., Qin, J., Yuan, Z., Wang, J., Xu, H., 2024. H-InDex: Visual reinforcement learning with hand-informed representations for dexterous manipulation.
+Adv. Neural Inf. Process. Syst. 36.
+Zhang, T., Zhang, K., Lin, J., Louie, W.-Y.G., Huang, H., 2021. Sim2real learning of
+obstacle avoidance for robotic manipulators in uncertain environments. IEEE Robot.
+Autom. Lett. 7 (1), 65–72.
+Zhao, X., Ding, W., An, Y., Du, Y., Yu, T., Li, M., Tang, M., Wang, J., 2023. Fast
+segment anything. arXiv preprint arXiv:2306.12156.
+Zhou, Y., Barnes, C., Lu, J., Yang, J., Li, H., 2019a. On the continuity of rotation
+representations in neural networks. In: Proceedings of the IEEE/CVF Conference
+on Computer Vision and Pattern Recognition. pp. 5745–5753.
+Zhou, B., Gao, F., Pan, J., Shen, S., 2020. Robust real-time uav replanning using guided
+gradient-based optimization and topological paths. In: 2020 IEEE International
+Conference on Robotics and Automation. ICRA, IEEE, pp. 1208–1214.
+Zhou, B., Gao, F., Wang, L., Liu, C., Shen, S., 2019b. Robust and efficient quadrotor
+trajectory generation for fast autonomous flight. IEEE Robot. Autom. Lett. 4 (4),
+3529–3536.
+Zhou, B., Pan, J., Gao, F., Shen, S., 2021. Raptor: Robust and perception-aware
+trajectory replanning for quadrotor fast flight. IEEE Trans. Robot. 37 (6),
+1992–2009.
+
+15
+
+

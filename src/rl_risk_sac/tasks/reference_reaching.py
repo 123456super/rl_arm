@@ -4,24 +4,21 @@ from dataclasses import dataclass
 
 import numpy as np
 
-from rl_risk_sac.robots.ur5_capsules import CapsuleState
+from rl_risk_sac.robots.ur5_envelopes import ENVELOPE_COUNT, EnvelopeState
 
 
 REFERENCE_LEGACY_BASE_OBSERVATION_DIM = 28
 REFERENCE_BASE_OBSERVATION_DIM = 34
-RESIDUAL_BASE_OBSERVATION_DIM = 27
-LEGACY_OBSTACLE_FEATURE_DIM = 9
-ROUTE_GEOMETRY_OBSTACLE_FEATURE_DIM = 15
-# Backward-compatible public name used by archived checkpoints and tests.
-OBSTACLE_FEATURE_DIM = LEGACY_OBSTACLE_FEATURE_DIM
+RESIDUAL_BASE_OBSERVATION_DIM = 12
+OBSTACLE_FEATURE_DIM = ENVELOPE_COUNT + 3
+ROUTE_GEOMETRY_OBSTACLE_FEATURE_DIM = OBSTACLE_FEATURE_DIM + 6
 DEFAULT_MAX_OBSTACLES = 8
 OBSTACLE_CLEARANCE_SCALE_M = 0.20
-BASE_CLEARANCE_DELTA_FEATURE_DIM = 5
+BASE_CLEARANCE_DELTA_FEATURE_DIM = ENVELOPE_COUNT
 PLANE_CLEARANCE_SCALE_M = 0.20
-PLANE_CLEARANCE_FEATURE_DIM = 5
 
 # Evaluation/deployment handoff defaults.  The Residual keeps full authority
-# outside the near-goal region or whenever any arm capsule remains close to an
+# outside the near-goal region or whenever any arm envelope remains close to an
 # obstacle.  It relinquishes control to the frozen Base only when both the
 # target is near and the whole arm is clear.
 RESIDUAL_HANDOFF_GOAL_BASE_M = 0.025
@@ -47,7 +44,7 @@ def reference_ppo_observation_dim(
 def obstacle_feature_dim(feature_mode: str) -> int:
     """Return the per-obstacle width for a named observation contract."""
     dimensions = {
-        "clearance_direction": LEGACY_OBSTACLE_FEATURE_DIM,
+        "clearance_direction": OBSTACLE_FEATURE_DIM,
         "route_geometry": ROUTE_GEOMETRY_OBSTACLE_FEATURE_DIM,
     }
     try:
@@ -147,33 +144,14 @@ def reference_point_errors(
     ).astype(np.float32)
 
 
-def build_reference_observation(
-    *,
-    q: np.ndarray,
-    ee_position: np.ndarray,
-    ee_quaternion: np.ndarray,
-    goal_position: np.ndarray,
-    goal_quaternion: np.ndarray,
-    position_error: np.ndarray,
-    orientation_error: np.ndarray,
+def build_reference_state(
+    *, q: np.ndarray, ee_position: np.ndarray, ee_quaternion: np.ndarray,
+    goal_position: np.ndarray, goal_quaternion: np.ndarray,
+    position_error: np.ndarray, orientation_error: np.ndarray,
     normalized_joint_velocity: np.ndarray | None = None,
     reference_point_offset_m: float = 0.001,
-    obstacle_features: np.ndarray | None = None,
-    obstacle_mask: np.ndarray | None = None,
-    max_obstacles: int = DEFAULT_MAX_OBSTACLES,
-    obstacle_feature_dim: int = OBSTACLE_FEATURE_DIM,
 ) -> np.ndarray:
-    """Build base state plus a padded, masked obstacle-set transport tensor.
-
-    The legacy active row is ``[six capsule clearances, nearest direction]``.
-    Route-aware experiments append three projected OBB half-sizes and three
-    obstacle-centre coordinates in the episode's nominal path frame.
-    The direction is the unit vector from the closest robot-capsule centreline
-    point towards the closest point on that obstacle's OBB.  OBB pose and size
-    remain in the geometry layer and are not exposed to the policy.  Padding is
-    only a batching representation; the PPO network consumes rows through a
-    permutation-invariant set encoder and uses the mask for presence.
-    """
+    """Robot/goal state shared by the independent reaching and avoidance models."""
     point_errors = reference_point_errors(
         goal_position,
         goal_quaternion,
@@ -213,6 +191,45 @@ def build_reference_observation(
             f"reference PPO base observation must have shape "
             f"({REFERENCE_BASE_OBSERVATION_DIM},), got {base_observation.shape}"
         )
+    if not np.isfinite(base_observation).all():
+        raise ValueError("non-finite reaching state")
+    return base_observation
+
+
+def build_reference_observation(
+    *,
+    q: np.ndarray,
+    ee_position: np.ndarray,
+    ee_quaternion: np.ndarray,
+    goal_position: np.ndarray,
+    goal_quaternion: np.ndarray,
+    position_error: np.ndarray,
+    orientation_error: np.ndarray,
+    normalized_joint_velocity: np.ndarray | None = None,
+    reference_point_offset_m: float = 0.001,
+    obstacle_features: np.ndarray | None = None,
+    obstacle_mask: np.ndarray | None = None,
+    max_obstacles: int = DEFAULT_MAX_OBSTACLES,
+    obstacle_feature_dim: int = OBSTACLE_FEATURE_DIM,
+) -> np.ndarray:
+    """Build base state plus a padded, masked obstacle-set transport tensor.
+
+    Each active row is ``[eight envelope clearances, nearest direction]``.
+    Route-aware experiments append three projected OBB half-sizes and three
+    obstacle-centre coordinates in the episode's nominal path frame.
+    The direction is the unit vector from the closest robot-envelope surface
+    point towards the closest point on that obstacle's OBB.  OBB pose and size
+    remain in the geometry layer and are not exposed to the policy.  Padding is
+    only a batching representation; the PPO network consumes rows through a
+    permutation-invariant set encoder and uses the mask for presence.
+    """
+    base_observation = build_reference_state(
+        q=q, ee_position=ee_position, ee_quaternion=ee_quaternion,
+        goal_position=goal_position, goal_quaternion=goal_quaternion,
+        position_error=position_error, orientation_error=orientation_error,
+        normalized_joint_velocity=normalized_joint_velocity,
+        reference_point_offset_m=reference_point_offset_m,
+    )
     features = np.zeros(
         (max_obstacles, obstacle_feature_dim), dtype=np.float32
     )
@@ -258,6 +275,7 @@ def build_reference_observation(
 def reference_ppo_reward(
     *,
     reference_error: float,
+    goal_reward_scale: float = 1.0,
     obstacle_collision: bool = False,
     self_collision: bool = False,
     environment_collision: bool = False,
@@ -278,6 +296,9 @@ def reference_ppo_reward(
     contact is penalized separately.
     """
     errors = max(float(reference_error), 0.0)
+    scale = float(goal_reward_scale)
+    if not np.isfinite(scale) or scale <= 0.0:
+        raise ValueError("goal reward scale must be finite and positive")
     threshold = float(obstacle_threshold)
     if threshold <= 0.0:
         raise ValueError("reference obstacle threshold must be positive")
@@ -317,7 +338,8 @@ def reference_ppo_reward(
         for gate, value in zip(clearance_gates, raw_proximity, strict=True)
     )
     ungated_proximity = float(sum(raw_proximity))
-    goal_reward = -0.001 * errors**2 - float(np.log(errors**2 + 1.0e-4))
+    goal_reward_unscaled = -0.001 * errors**2 - float(np.log(errors**2 + 1.0e-4))
+    goal_reward = scale * goal_reward_unscaled
     clearance_cost = float(obstacle_clearance_weight) * proximity
     obstacle_collision_cost = float(obstacle_collision_penalty) * float(obstacle_collision)
     self_collision_cost = float(self_collision_penalty) * float(self_collision)
@@ -328,6 +350,8 @@ def reference_ppo_reward(
     reward = goal_reward - clearance_cost - collision_cost
     return float(reward), {
         "r_goal": float(goal_reward),
+        "r_goal_unscaled": float(goal_reward_unscaled),
+        "reference_goal_reward_scale": scale,
         "c_proximity": float(proximity),
         "c_proximity_ungated": ungated_proximity,
         "clearance_gate_mean": float(
@@ -348,6 +372,213 @@ def reference_ppo_reward(
         "position_state_cost": 0.0,
         "orientation_state_cost": 0.0,
         "velocity_cost": 0.0,
+    }
+
+
+def clearance_progress_reward(
+    previous_clearances: tuple[float, ...],
+    current_clearances: tuple[float, ...],
+    *,
+    safety_distance: float,
+    improvement_weight: float,
+    degradation_weight: float,
+    normalized_risk_cap: float = 2.0,
+) -> tuple[float, dict[str, float]]:
+    """Reward executed clearance improvement without rewarding action size.
+
+    Each clearance is converted to a squared normalized safety deficit. A
+    reduction in that deficit is rewarded, while an increase is penalized per
+    link before summation so one improving link cannot hide another worsening
+    link. Signed clearances are retained so deeper penetration costs more.
+    """
+    before = np.asarray(previous_clearances, dtype=np.float64)
+    after = np.asarray(current_clearances, dtype=np.float64)
+    if before.ndim != 1 or before.shape != after.shape:
+        raise ValueError("clearance progress vectors must have matching 1-D shapes")
+    parameters = (
+        safety_distance,
+        improvement_weight,
+        degradation_weight,
+        normalized_risk_cap,
+    )
+    if not all(np.isfinite(value) for value in parameters):
+        raise ValueError("clearance progress parameters must be finite")
+    if safety_distance <= 0.0:
+        raise ValueError("clearance progress safety distance must be positive")
+    if improvement_weight < 0.0 or degradation_weight < 0.0:
+        raise ValueError("clearance progress weights must be non-negative")
+    if normalized_risk_cap < 1.0:
+        raise ValueError("normalized clearance risk cap must be at least one")
+    if before.size == 0:
+        improvement = degradation = 0.0
+    else:
+        if not np.isfinite(before).all() or not np.isfinite(after).all():
+            raise ValueError("clearance progress vectors must be finite")
+        before_deficit = np.clip(
+            (safety_distance - before) / safety_distance,
+            0.0,
+            normalized_risk_cap,
+        )
+        after_deficit = np.clip(
+            (safety_distance - after) / safety_distance,
+            0.0,
+            normalized_risk_cap,
+        )
+        risk_change = np.square(before_deficit) - np.square(after_deficit)
+        improvement = float(np.maximum(risk_change, 0.0).sum())
+        degradation = float(np.maximum(-risk_change, 0.0).sum())
+    improvement_reward = float(improvement_weight) * improvement
+    degradation_penalty = float(degradation_weight) * degradation
+    reward = improvement_reward - degradation_penalty
+    return float(reward), {
+        "clearance_improvement_potential": improvement,
+        "clearance_degradation_potential": degradation,
+        "reference_clearance_improvement_reward": improvement_reward,
+        "reference_clearance_degradation_penalty": degradation_penalty,
+        "reference_clearance_progress_reward": float(reward),
+    }
+
+
+def clearance_guard_penalty(
+    clearances: tuple[float, ...],
+    *,
+    guard_distance: float,
+    penalty_weight: float,
+) -> tuple[float, dict[str, float]]:
+    """Return a persistent narrow-band penalty for the least-safe link.
+
+    The quadratic barrier is zero outside ``guard_distance`` and saturates at
+    ``penalty_weight`` at contact. Physical contact retains its separate entry
+    and continuation penalties. Using only the worst moving-link clearance
+    keeps the per-step reward scale independent of how many links happen to be
+    near the same obstacle.
+    """
+    values = np.asarray(clearances, dtype=np.float64)
+    if values.ndim != 1 or not np.isfinite(values).all():
+        raise ValueError("clearance guard values must be a finite 1-D vector")
+    if not np.isfinite(guard_distance) or guard_distance <= 0.0:
+        raise ValueError("clearance guard distance must be finite and positive")
+    if not np.isfinite(penalty_weight) or penalty_weight < 0.0:
+        raise ValueError("clearance guard weight must be finite and non-negative")
+    if values.size == 0:
+        minimum = float("inf")
+        activation = 0.0
+    else:
+        minimum = float(np.min(values))
+        normalized_deficit = np.clip(
+            (guard_distance - minimum) / guard_distance,
+            0.0,
+            1.0,
+        )
+        activation = float(normalized_deficit**2)
+    penalty = float(penalty_weight) * activation
+    return penalty, {
+        "clearance_guard_minimum_m": minimum,
+        "clearance_guard_activation": activation,
+        "reference_clearance_guard_penalty": penalty,
+    }
+
+
+def dual_zone_clearance_penalty(
+    clearances: tuple[float, ...],
+    *,
+    warning_distance: float,
+    warning_weight: float,
+    guard_distance: float,
+    guard_weight: float,
+) -> tuple[float, dict[str, float]]:
+    """Persistent, ungated cost of the worst valid endpoint-envelope gap.
+
+    Callers supply only valid, observation-consistent envelope clearances;
+    excluded plane pairs must be masked before aggregation. The broad warning
+    and narrow guard are both bounded quadratic hinges, using the same minimum
+    gap. Replicating or reordering obstacles/slots cannot multiply this cost.
+    This is an endpoint state penalty, not a swept-path safety guarantee.
+    """
+    if not 0.0 < guard_distance < warning_distance:
+        raise ValueError("dual-zone distances must satisfy 0 < guard < warning")
+    warning, warning_fields = clearance_guard_penalty(
+        clearances, guard_distance=warning_distance, penalty_weight=warning_weight,
+    )
+    guard, guard_fields = clearance_guard_penalty(
+        clearances, guard_distance=guard_distance, penalty_weight=guard_weight,
+    )
+    total = warning + guard
+    return total, {
+        "near_clearance_minimum_m": warning_fields["clearance_guard_minimum_m"],
+        "c_proximity": warning_fields["clearance_guard_activation"],
+        "c_proximity_ungated": warning_fields["clearance_guard_activation"],
+        "clearance_gate_mean": float(bool(clearances)),
+        # Keep the broad cost and narrow guard separately auditable. The
+        # combined safety/near fields are totals, not additional deductions.
+        "reference_obstacle_penalty": warning,
+        "reference_clearance_warning_penalty": warning,
+        **guard_fields,
+        "reference_safety_clearance_penalty": total,
+        "reference_near_penalty": total,
+    }
+
+
+def clearance_margin_penalty(
+    clearances: tuple[float, ...],
+    *,
+    warning_distance: float,
+    warning_weight: float,
+    guard_distance: float,
+    guard_weight: float,
+    warning_power: float,
+    margin_only: bool = False,
+) -> tuple[float, dict[str, float]]:
+    """Margin cost, optionally zero everywhere outside the forbidden zone.
+
+    Above the margin, normalize the warning ramp over [guard, warning].
+    Below it, continue the boundary slope and add a quadratic violation cost;
+    neither term saturates at contact. Distances remain supplied by the caller
+    (endpoint envelopes today), so this is not a hard safety constraint.
+    ``margin_only`` removes the outer ramp and charges ``warning_weight``
+    immediately below the margin, plus the unchanged inner linear/quadratic
+    terms. At or above the margin the cost is zero. This deliberately creates
+    a jump at the boundary. Missing flags in archived configurations retain
+    the original C1 curve; dual-zone semantics are unchanged.
+    """
+    values = np.asarray(clearances, dtype=np.float64)
+    if values.ndim != 1 or not np.isfinite(values).all():
+        raise ValueError("margin clearances must be a finite 1-D vector")
+    parameters = (warning_distance, guard_distance, warning_weight, guard_weight, warning_power)
+    if not all(np.isfinite(value) for value in parameters):
+        raise ValueError("clearance-margin parameters must be finite")
+    if not 0.0 < guard_distance < warning_distance:
+        raise ValueError("margin distances must satisfy 0 < guard < warning")
+    if warning_weight < 0.0 or guard_weight < 0.0 or warning_power <= 1.0:
+        raise ValueError("margin weights must be non-negative and power greater than one")
+    if not isinstance(margin_only, bool):
+        raise ValueError("margin_only must be a boolean")
+    minimum = float(np.min(values)) if values.size else float("inf")
+    span = warning_distance - guard_distance
+    activation = (
+        float(minimum < guard_distance) if margin_only
+        else float(np.clip((warning_distance - minimum) / span, 0.0, 1.0))
+    )
+    violation = max(0.0, guard_distance - minimum)
+    warning = float(warning_weight * activation**warning_power)
+    continuation = float(warning_power * warning_weight / span * violation)
+    quadratic = float(guard_weight * (violation / guard_distance)**2)
+    guard = continuation + quadratic
+    total = warning + guard
+    return total, {
+        "near_clearance_minimum_m": minimum,
+        "c_proximity": activation**warning_power,
+        "c_proximity_ungated": activation**warning_power,
+        "clearance_gate_mean": float(bool(values.size)),
+        "reference_obstacle_penalty": warning,
+        "reference_clearance_warning_penalty": warning,
+        "clearance_guard_minimum_m": minimum,
+        "clearance_guard_activation": (violation / guard_distance)**2,
+        "reference_clearance_guard_penalty": guard,
+        "reference_clearance_guard_linear_penalty": continuation,
+        "reference_clearance_guard_quadratic_penalty": quadratic,
+        "reference_safety_clearance_penalty": total,
+        "reference_near_penalty": total,
     }
 
 
@@ -484,12 +715,171 @@ def residual_handoff_authority(
     return float(max(goal_authority, risk_authority))
 
 
+def base_predicted_envelope_clearances(
+    prepared_observations: np.ndarray,
+    *,
+    max_obstacles: int,
+    feature_dim: int,
+    plane_clearance_enabled: np.ndarray | None = None,
+) -> tuple[np.ndarray, np.ndarray]:
+    """Current and Base-endpoint gaps per envelope, in metres.
+
+    The last active obstacle token is the plane when a plane mask is supplied.
+    Excluded plane/envelope pairs and padded tokens never affect the minimum.
+    This endpoint estimate is NOT a swept-path collision guarantee.
+    """
+    obs = np.asarray(prepared_observations)
+    raw_dim = reference_ppo_observation_dim(max_obstacles, feature_dim)
+    if (obs.ndim != 2 or obs.shape[1] != raw_dim + ENVELOPE_COUNT
+            or feature_dim < ENVELOPE_COUNT or not np.isfinite(obs).all()):
+        raise ValueError("effective clearance requires finite prepared eight-envelope observations")
+    end = REFERENCE_BASE_OBSERVATION_DIM + max_obstacles * feature_dim
+    tokens = obs[:, REFERENCE_BASE_OBSERVATION_DIM:end].reshape(
+        len(obs), max_obstacles, feature_dim)
+    active = obs[:, end:end + max_obstacles] > 0
+    valid = np.broadcast_to(active[..., None], (*active.shape, ENVELOPE_COUNT)).copy()
+    if plane_clearance_enabled is not None:
+        plane_valid = np.asarray(plane_clearance_enabled)
+        if plane_valid.dtype != np.bool_ or plane_valid.shape != (ENVELOPE_COUNT,):
+            raise ValueError("plane clearance mask must have eight boolean entries")
+        if np.any(~active.any(axis=1)):
+            raise ValueError("enabled mounting plane must have an active token")
+        plane_index = np.max(np.where(active, np.arange(max_obstacles), -1), axis=1)
+        valid[np.arange(len(obs)), plane_index] &= plane_valid
+    gaps = tokens[..., :ENVELOPE_COUNT] * OBSTACLE_CLEARANCE_SCALE_M
+    current = np.min(np.where(valid, gaps, np.inf), axis=1)
+    # Match the predictor's fallback for an envelope with no valid safety pair.
+    current = np.where(np.isfinite(current), current, PLANE_CLEARANCE_SCALE_M)
+    predicted = current + obs[:, raw_dim:] * OBSTACLE_CLEARANCE_SCALE_M
+    return current, predicted
+
+
+def base_predicted_effective_clearance(
+    prepared_observations: np.ndarray,
+    *,
+    max_obstacles: int,
+    feature_dim: int,
+    plane_clearance_enabled: np.ndarray | None = None,
+) -> np.ndarray:
+    """Minimum current/Base-endpoint gap; not a swept-path safety guarantee."""
+    current, predicted = base_predicted_envelope_clearances(
+        prepared_observations, max_obstacles=max_obstacles,
+        feature_dim=feature_dim, plane_clearance_enabled=plane_clearance_enabled,
+    )
+    return np.min(np.minimum(current, predicted), axis=-1)
+
+
+def clearance_limited_residual_scale(
+    base_action: np.ndarray,
+    residual_action: np.ndarray,
+    effective_clearance_m: np.ndarray,
+    *,
+    full_m: float = 0.05,
+    limited_m: float = 0.08,
+    safe_base_ratio: float = 0.25,
+    goal_distance_m: np.ndarray | None = None,
+    goal_start_m: float = 0.10,
+    goal_full_m: float = 0.075,
+) -> np.ndarray:
+    """Uniform vector attenuation: full near risk, Base-relative cap far away.
+
+    Does not modify Base, rewards, controller limits, or the goal-handoff latch.
+    A zero Base permits zero Residual in the fully limited region; the returned
+    zero must therefore NOT be interpreted as a goal-handoff event.
+
+    When goal distances are supplied, attenuation is confined to convergence:
+    unchanged at/above ``goal_start_m``, smooth transition, full clearance-based
+    attenuation at/below ``goal_full_m``. Omitting goal distances reproduces the
+    historical whole-trajectory ablation. This gate is reversible; only the
+    independent 25 mm goal handoff latches until episode reset.
+    """
+    base, residual = np.asarray(base_action), np.asarray(residual_action)
+    gap = np.asarray(effective_clearance_m)
+    if (base.shape != residual.shape or base.ndim != 2 or base.shape[-1] != 6
+            or gap.shape != base.shape[:-1]
+            or not all(np.isfinite(v).all() for v in (base, residual, gap))):
+        raise ValueError("clearance limiter requires finite batched six-joint actions and gaps")
+    if (not np.isfinite([full_m, limited_m, safe_base_ratio]).all()
+            or not 0 <= full_m < limited_m or not 0 <= safe_base_ratio < 1):
+        raise ValueError("limiter requires 0 <= full < limited and 0 <= Base ratio < 1")
+    phase = np.clip((gap - full_m) / (limited_m - full_m), 0., 1.)
+    weight = phase * phase * (3. - 2. * phase)
+    if goal_distance_m is not None:
+        goal = np.asarray(goal_distance_m)
+        if (goal.shape != gap.shape or not np.isfinite(goal).all() or np.any(goal < 0.)
+                or not np.isfinite([goal_full_m, goal_start_m]).all()
+                or not 0 <= goal_full_m < goal_start_m):
+            raise ValueError("goal gate requires finite nonnegative batched distances and 0 <= full < start")
+        goal_phase = np.clip((goal_start_m - goal) / (goal_start_m - goal_full_m), 0., 1.)
+        weight = weight * goal_phase * goal_phase * (3. - 2. * goal_phase)
+    residual_norm = np.linalg.norm(residual, axis=-1)
+    ratio = np.ones_like(residual_norm)
+    np.divide(safe_base_ratio * np.linalg.norm(base, axis=-1), residual_norm,
+              out=ratio, where=residual_norm > 0.)
+    safe_scale = np.minimum(1., ratio)
+    return (1. - weight * (1. - safe_scale)).astype(np.float32)
+
+
+def bidirectional_action_weights(
+    base_action: np.ndarray,
+    residual_action: np.ndarray,
+    current_clearances_m: np.ndarray,
+    predicted_clearances_m: np.ndarray,
+    goal_distance_m: np.ndarray,
+    *,
+    base_full_m: float = 0.08,
+    base_risk_m: float = 0.03,
+    base_min_weight: float = 0.25,
+    base_closing_full_m: float = 0.005,
+    residual_full_m: float = 0.05,
+    residual_limited_m: float = 0.08,
+    residual_base_ratio: float = 0.25,
+    goal_start_m: float = 0.10,
+    goal_full_m: float = 0.075,
+) -> tuple[np.ndarray, np.ndarray]:
+    """Evaluation-only reversible Base/Residual weights; no terminal latch.
+
+    Base is attenuated only when the SAME envelope's predicted gap is both
+    small and worsening. Small fixed/increasing gaps cannot suppress Base.
+    Closing and proximity gates use smoothstep, and retain a nonzero Base.
+    Residual reuses the established near-goal, obstacle-clear attenuation.
+    The prediction describes the original Base endpoint, not the weighted or
+    composed action's swept trajectory; these weights do not certify safety.
+    """
+    base, residual = np.asarray(base_action), np.asarray(residual_action)
+    current = np.asarray(current_clearances_m, dtype=np.float64)
+    predicted = np.asarray(predicted_clearances_m, dtype=np.float64)
+    if (base.ndim != 2 or base.shape[-1] != 6 or base.shape != residual.shape
+            or current.shape != (len(base), ENVELOPE_COUNT)
+            or predicted.shape != current.shape
+            or not all(np.isfinite(v).all() for v in (base, residual, current, predicted))):
+        raise ValueError('bidirectional weights require finite batched actions and eight envelope gaps')
+    settings = [base_full_m, base_risk_m, base_min_weight, base_closing_full_m]
+    if (not np.isfinite(settings).all() or not 0 <= base_risk_m < base_full_m
+            or not 0 < base_min_weight <= 1 or base_closing_full_m <= 0):
+        raise ValueError('invalid bidirectional Base thresholds, minimum weight or closing distance')
+    proximity = np.clip((base_full_m - predicted) / (base_full_m - base_risk_m), 0., 1.)
+    closing = np.clip((current - predicted) / base_closing_full_m, 0., 1.)
+    risk = np.max((proximity * proximity * (3. - 2. * proximity))
+                  * (closing * closing * (3. - 2. * closing)), axis=-1)
+    base_weight = (1. - (1. - base_min_weight) * risk).astype(np.float32)
+    effective_gap = np.min(np.minimum(current, predicted), axis=-1)
+    residual_weight = clearance_limited_residual_scale(
+        base, residual, effective_gap, full_m=residual_full_m,
+        limited_m=residual_limited_m, safe_base_ratio=residual_base_ratio,
+        goal_distance_m=goal_distance_m, goal_start_m=goal_start_m,
+        goal_full_m=goal_full_m,
+    )
+    return base_weight, residual_weight
+
+
 def compose_base_residual_action(
     base_action: np.ndarray,
     residual_action: np.ndarray,
     goal_distance: float | np.ndarray,
     *,
     residual_cutoff_position_m: float | None = RESIDUAL_HANDOFF_GOAL_BASE_M,
+    base_handoff_latched: np.ndarray | None = None,
 ) -> tuple[np.ndarray, np.ndarray]:
     """Compose the final inference action with the 25 mm Base handoff.
 
@@ -497,6 +887,11 @@ def compose_base_residual_action(
     visualization, and robot deployment.  Training deliberately continues to
     optimize the original full ``Base + Residual`` policy.  Passing ``None``
     is reserved for the full-Residual ablation.
+
+    A boolean ``base_handoff_latched`` mask enables one-way handoff. The caller
+    owns this episode-local state, updates it from ``authority == 0``, and
+    clears only the slots whose environments reset. Omitting it preserves the
+    historical reversible cutoff for controlled comparisons.
     """
     base = np.asarray(base_action)
     residual = np.asarray(residual_action)
@@ -520,8 +915,55 @@ def compose_base_residual_action(
         if not np.isfinite(cutoff) or cutoff <= 0.0:
             raise ValueError("residual cutoff must be finite and positive")
         authority = (distance > cutoff).astype(np.float32)
+        if base_handoff_latched is not None:
+            latched = np.asarray(base_handoff_latched)
+            if latched.dtype != np.bool_:
+                raise ValueError("base_handoff_latched must be a boolean mask")
+            try:
+                latched = np.broadcast_to(latched, base.shape[:-1])
+            except ValueError as error:
+                raise ValueError("base_handoff_latched must match the action batch shape") from error
+            authority = np.where(latched, 0.0, authority).astype(np.float32)
     composed = base + authority[..., None] * residual
     return composed.astype(base.dtype, copy=False), authority
+
+
+def compose_bidirectional_action(
+    base_action: np.ndarray,
+    residual_action: np.ndarray,
+    current_clearances_m: np.ndarray,
+    predicted_clearances_m: np.ndarray,
+    goal_distance_m: np.ndarray,
+    *,
+    residual_cutoff_position_m: float | None = None,
+    base_handoff_latched: np.ndarray | None = None,
+    **weight_settings: float,
+) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+    """Optional one-way pure-Base handoff takes priority over BOTH weights.
+
+    Without a cutoff this exactly reproduces reversible bidirectional weights.
+    With a cutoff, the caller owns the returned episode-local latch and resets
+    only workers starting a new episode. Attenuating Residual to zero by itself
+    never latches: only goal distance or a previous goal latch can do so.
+    After handoff even a worsening predicted gap cannot reduce the Base.
+    """
+    base, residual = np.asarray(base_action), np.asarray(residual_action)
+    base_weight, residual_weight = bidirectional_action_weights(
+        base, residual, current_clearances_m, predicted_clearances_m,
+        goal_distance_m, **weight_settings,
+    )
+    latched = np.zeros(base.shape[:-1], dtype=bool)
+    if residual_cutoff_position_m is not None:
+        _, authority = compose_base_residual_action(
+            base, residual, goal_distance_m,
+            residual_cutoff_position_m=residual_cutoff_position_m,
+            base_handoff_latched=base_handoff_latched,
+        )
+        latched = authority == 0.
+        base_weight = np.where(latched, 1., base_weight).astype(np.float32)
+        residual_weight = np.where(latched, 0., residual_weight).astype(np.float32)
+    action = base_weight[:, None] * base + residual_weight[:, None] * residual
+    return action.astype(base.dtype, copy=False), base_weight, residual_weight, latched
 
 
 @dataclass(frozen=True)
@@ -534,6 +976,9 @@ class ThesisGeometry:
     risk_per_link: np.ndarray
     risk_max: float
     distance_min: float
+    # Excluded object/envelope pairs retain finite observation padding, but
+    # must not participate in per-envelope minima across the safety set.
+    clearance_mask: np.ndarray | None = None
 
 
 @dataclass(frozen=True)
@@ -633,136 +1078,26 @@ def compute_self_collision_geometry(
     )
 
 
-def closest_points_segment_obb(
-    start: np.ndarray,
-    end: np.ndarray,
-    box_center: np.ndarray,
-    box_half_extents: np.ndarray,
-    box_rotation: np.ndarray,
-    *,
-    eps: float = 1.0e-10,
-) -> tuple[np.ndarray, np.ndarray, np.ndarray, float, float]:
-    """Return closest segment/OBB points, direction, distance, and segment fraction.
-
-    The segment is transformed into the OBB frame.  Squared distance to an
-    axis-aligned box is a convex piecewise quadratic in the segment fraction;
-    its breakpoints occur when a segment coordinate crosses a box face.  We
-    minimize each interval exactly instead of approximating the link by samples.
-    """
-    start = np.asarray(start, dtype=np.float64)
-    end = np.asarray(end, dtype=np.float64)
-    center = np.asarray(box_center, dtype=np.float64)
-    half = np.asarray(box_half_extents, dtype=np.float64)
-    rotation = np.asarray(box_rotation, dtype=np.float64)
-    if start.shape != (3,) or end.shape != (3,) or center.shape != (3,):
-        raise ValueError("segment and OBB points must have shape (3,)")
-    if half.shape != (3,) or not np.isfinite(half).all() or np.any(half <= 0.0):
-        raise ValueError("OBB half extents must contain three positive finite values")
-    if rotation.shape != (3, 3) or not np.isfinite(rotation).all():
-        raise ValueError("OBB rotation must have shape (3, 3) and be finite")
-
-    local_start = rotation.T @ (start - center)
-    local_end = rotation.T @ (end - center)
-    delta = local_end - local_start
-    breakpoints = [0.0, 1.0]
-    for axis in range(3):
-        if abs(float(delta[axis])) <= eps:
-            continue
-        for face in (-half[axis], half[axis]):
-            fraction = float((face - local_start[axis]) / delta[axis])
-            if 0.0 < fraction < 1.0:
-                breakpoints.append(fraction)
-    breakpoints = sorted(set(breakpoints))
-
-    def evaluate(fraction: float) -> tuple[float, np.ndarray, np.ndarray]:
-        segment_point = local_start + fraction * delta
-        box_point = np.clip(segment_point, -half, half)
-        squared = float(np.dot(segment_point - box_point, segment_point - box_point))
-        return squared, segment_point, box_point
-
-    candidates = set(breakpoints)
-    for lower, upper in zip(breakpoints[:-1], breakpoints[1:], strict=True):
-        midpoint = 0.5 * (lower + upper)
-        point = local_start + midpoint * delta
-        active = np.logical_or(point < -half, point > half)
-        if not np.any(active):
-            candidates.add(midpoint)
-            continue
-        target = np.where(point < -half, -half, half)
-        denom = float(np.dot(delta[active], delta[active]))
-        if denom > eps:
-            numerator = float(
-                np.dot(delta[active], local_start[active] - target[active])
-            )
-            candidates.add(float(np.clip(-numerator / denom, lower, upper)))
-
-    best_fraction = 0.0
-    best_squared = float("inf")
-    best_segment_local = local_start.copy()
-    best_box_local = np.clip(local_start, -half, half)
-    for fraction in sorted(candidates):
-        squared, segment_local, box_local = evaluate(float(fraction))
-        if squared < best_squared:
-            best_squared = squared
-            best_fraction = float(fraction)
-            best_segment_local = segment_local
-            best_box_local = box_local
-
-    centerline_distance = float(np.sqrt(max(best_squared, 0.0)))
-    if centerline_distance > eps:
-        normal_local = (best_box_local - best_segment_local) / centerline_distance
-    else:
-        # The capsule centreline intersects the OBB.  The nearest-face normal
-        # remains well defined for learning even though the closest points
-        # coincide and the geometric separation is zero.
-        margins = half - np.abs(best_segment_local)
-        axis = int(np.argmin(margins))
-        normal_local = np.zeros(3, dtype=np.float64)
-        normal_local[axis] = 1.0 if best_segment_local[axis] >= 0.0 else -1.0
-        best_box_local = best_segment_local.copy()
-        best_box_local[axis] = normal_local[axis] * half[axis]
-
-    segment_world = center + rotation @ best_segment_local
-    box_world = center + rotation @ best_box_local
-    normal_world = rotation @ normal_local
-    normal_world /= max(float(np.linalg.norm(normal_world)), eps)
-    return (
-        segment_world.astype(np.float32),
-        box_world.astype(np.float32),
-        normal_world.astype(np.float32),
-        centerline_distance,
-        best_fraction,
-    )
 
 
 def compute_thesis_geometry(
-    capsules: list[CapsuleState],
+    envelopes: list[EnvelopeState],
     obstacle_position: np.ndarray,
     obstacle_velocity: np.ndarray,
     closest_point_velocities: np.ndarray,
     *,
-    obstacle_half_extents: np.ndarray,
-    obstacle_rotation: np.ndarray,
+    closest_points: list[tuple[np.ndarray, np.ndarray, np.ndarray, float]],
     d_safe: float = 0.05,
     ttc_max: float = 3.0,
     eps_v: float = 1.0e-4,
 ) -> ThesisGeometry:
     relative, directions, distances = [], [], []
     ttc_values, approaches, risks = [], [], []
-    obstacle_position = np.asarray(obstacle_position, dtype=np.float32)
     obstacle_velocity = np.asarray(obstacle_velocity, dtype=np.float32)
-    for index, capsule in enumerate(capsules):
-        closest, obstacle_closest, normal, centerline_distance, _ = (
-            closest_points_segment_obb(
-                capsule.start,
-                capsule.end,
-                obstacle_position,
-                obstacle_half_extents,
-                obstacle_rotation,
-            )
-        )
+    if len(closest_points) != len(envelopes):
+        raise ValueError("closest-point query count must match the envelope count")
+    for index, (closest, obstacle_closest, normal, distance) in enumerate(closest_points):
         vector = obstacle_closest - closest
-        distance = centerline_distance - float(capsule.radius)
         distance_rate = float(
             np.dot(normal, obstacle_velocity - closest_point_velocities[index])
         )
@@ -792,16 +1127,20 @@ def compute_thesis_geometry(
         ttc_values.append(ttc_clipped)
         approaches.append(approach)
         risks.append(risk)
-    distances_array = np.asarray(distances, dtype=np.float32)
-    directions_array = np.asarray(directions, dtype=np.float32)
-    closest_link = int(np.argmin(distances_array))
+    raw_relative = np.asarray(relative, dtype=np.float32)
+    raw_distances = np.asarray(distances, dtype=np.float32)
+    raw_directions = np.asarray(directions, dtype=np.float32)
+    raw_ttc = np.asarray(ttc_values, dtype=np.float32)
+    raw_approaches = np.asarray(approaches, dtype=np.float32)
+    raw_risks = np.asarray(risks, dtype=np.float32)
+    closest_envelope = int(np.argmin(raw_distances))
     return ThesisGeometry(
-        relative_vectors=np.asarray(relative, dtype=np.float32),
-        distances=distances_array,
-        nearest_direction=directions_array[closest_link].copy(),
-        ttc=np.asarray(ttc_values, dtype=np.float32),
-        approach_velocities=np.asarray(approaches, dtype=np.float32),
-        risk_per_link=np.asarray(risks, dtype=np.float32),
-        risk_max=float(np.max(risks)),
-        distance_min=float(distances_array[closest_link]),
+        relative_vectors=raw_relative,
+        distances=raw_distances,
+        nearest_direction=raw_directions[closest_envelope].copy(),
+        ttc=raw_ttc,
+        approach_velocities=raw_approaches,
+        risk_per_link=raw_risks,
+        risk_max=float(np.max(raw_risks)),
+        distance_min=float(np.min(raw_distances)),
     )

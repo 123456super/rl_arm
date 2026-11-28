@@ -1,0 +1,31 @@
+{
+  "benchmark_only": true,
+  "transitions": 4096,
+  "num_envs": 16,
+  "rollout_length": 256,
+  "epochs": 20,
+  "startup_seconds": 2.815804507001303,
+  "initial_validated_reset_seconds": 2.4940677349222824,
+  "phases": {
+    "policy_inference_s": 1.3814725568518043,
+    "parallel_env_step_and_ipc_s": 29.571757787489332,
+    "base_inference_prediction_ipc_s": 1.5659549717092887,
+    "scene_reset_and_base_validation_s": 3.9153124219737947
+  },
+  "rollout_seconds": 36.46840254403651,
+  "gae_and_batch_seconds": 0.0270455899881199,
+  "update_seconds": 4.600042394013144,
+  "steps_per_second": 99.67030317366492,
+  "mean_parallel_step_wait_s": 0.1155146788573802,
+  "mean_worker_step_s": 0.10705128394735652,
+  "actor_steps": 80,
+  "critic_steps": 80,
+  "base_validation": {
+    "base_validation_candidates": 39,
+    "base_validation_accepted_collision": 19,
+    "base_validation_accepted_clearance": 17,
+    "base_validation_rejected": 3,
+    "scene_sampling_reset_retries": 0,
+    "base_validation_acceptance_rate": 0.9230769230769231
+  }
+}

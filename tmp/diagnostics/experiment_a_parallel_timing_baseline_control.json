@@ -1,0 +1,33 @@
+{
+  "benchmark_only": true,
+  "baseline": true,
+  "batch_sha256": "42fb2b175ffb39ea8112bd933a420a7346d6885c02f56dc9f6d7619d3afd3f18",
+  "transitions": 4096,
+  "num_envs": 16,
+  "rollout_length": 256,
+  "epochs": 20,
+  "startup_seconds": 2.9403909790562466,
+  "initial_validated_reset_seconds": 2.479488773038611,
+  "phases": {
+    "policy_inference_s": 1.47606137546245,
+    "parallel_env_step_and_ipc_s": 33.38590935175307,
+    "base_inference_prediction_ipc_s": 1.7213387889787555,
+    "scene_reset_and_base_validation_s": 4.1676952129928395
+  },
+  "rollout_seconds": 40.788713188958354,
+  "gae_and_batch_seconds": 0.025437216041609645,
+  "update_seconds": 4.592207342968322,
+  "steps_per_second": 90.20763177560252,
+  "mean_parallel_step_wait_s": 0.13041370840528543,
+  "mean_worker_step_s": 0.11197614218735907,
+  "actor_steps": 80,
+  "critic_steps": 80,
+  "base_validation": {
+    "base_validation_candidates": 39,
+    "base_validation_accepted_collision": 19,
+    "base_validation_accepted_clearance": 17,
+    "base_validation_rejected": 3,
+    "scene_sampling_reset_retries": 0,
+    "base_validation_acceptance_rate": 0.9230769230769231
+  }
+}

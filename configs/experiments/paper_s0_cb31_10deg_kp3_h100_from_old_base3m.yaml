@@ -1,0 +1,24 @@
+# S0 direct29 Base continuation: resume the archived 3M checkpoint for another
+# 3M transitions. Preserve its reward, goal distribution, inputs and controller.
+# Pass --actor-lr/--critic-lr as well so loaded optimizer LRs are explicitly
+# overridden rather than silently retaining the checkpoint's almost-zero critic LR.
+includes:
+  - paper_s0_cb31_10deg_horizon120_delta3_horizontal_tool_smooth5m.yaml
+
+thesis:
+  horizon: 100  # 40 seconds at the unchanged 0.4-second decision period.
+  joint_motion_controller:
+    position_gain_s_inv: 3.0
+  reward:
+    # The archived Base used the unscaled reaching reward, not h400's 0.3.
+    reference_goal_reward_scale: 1.0
+
+train:
+  total_steps: 3000000
+
+ppo:
+  actor_lr: 1.0e-05
+  actor_lr_final: 3.0e-06
+  actor_lr_min: 3.0e-06
+  critic_lr: 3.0e-05
+  critic_lr_final: 1.0e-05

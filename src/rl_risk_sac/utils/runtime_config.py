@@ -16,14 +16,15 @@ def _vector3(value: Any) -> Vector3:
 
 
 @dataclass(frozen=True)
-class CapsuleSpec:
+class EnvelopeSpec:
     name: str
-    parent_link_name: str
-    child_link_name: str
+    shape: str
+    link_name: str
     radius: float
-    parent_offset: Vector3
-    child_offset: Vector3
-    allow_degenerate: bool
+    start: Vector3
+    end: Vector3
+    color: Vector3
+    plane_clearance_enabled: bool = True
 
 
 @dataclass(frozen=True)
@@ -38,7 +39,7 @@ class RobotRuntimeConfig:
     joint_names: tuple[str, ...]
     tool_link_name: str
     reset: RobotResetConfig
-    capsules: tuple[CapsuleSpec, ...]
+    envelopes: tuple[EnvelopeSpec, ...]
 
 
 @dataclass(frozen=True)
@@ -52,23 +53,6 @@ class DeviceSelectionConfig:
 
 
 @dataclass(frozen=True)
-class RiskConfig:
-    """Geometry-risk parameters retained as a reusable numerical API type."""
-
-    d_safe: float
-    geometry_margin: float
-    sigma_d: float
-    v_max: float
-    ttc_max: float
-    tau: float
-    eps: float
-    eps_v: float
-    w_distance: float
-    w_velocity: float
-    w_ttc: float
-
-
-@dataclass(frozen=True)
 class RuntimeConfig:
     seed: int
     device: str
@@ -79,17 +63,17 @@ class RuntimeConfig:
     def from_mapping(cls, config: Mapping[str, Any]) -> "RuntimeConfig":
         robot = config["robot"]
         reset = robot["reset"]
-        capsules = tuple(
-            CapsuleSpec(
+        envelopes = tuple(
+            EnvelopeSpec(
                 name=str(item["name"]),
-                parent_link_name=str(item["parent_link_name"]),
-                child_link_name=str(item["child_link_name"]),
+                shape=str(item["shape"]),
+                link_name=str(item["link_name"]),
                 radius=float(item["radius"]),
-                parent_offset=_vector3(item["parent_offset"]),
-                child_offset=_vector3(item["child_offset"]),
-                allow_degenerate=bool(item["allow_degenerate"]),
+                start=_vector3(item["start"]), end=_vector3(item["end"]),
+                color=_vector3(item["color"]),
+                plane_clearance_enabled=item.get("plane_clearance_enabled", True),
             )
-            for item in robot["capsules"]
+            for item in robot["envelopes"]
         )
         selection = config["device_selection"]
         candidate_ids = selection["candidate_ids"]
@@ -118,7 +102,7 @@ class RuntimeConfig:
                         float(value) for value in reset["default_joint_positions"]
                     )
                 ),
-                capsules=capsules,
+                envelopes=envelopes,
             ),
         )
 
