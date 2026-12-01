@@ -1,0 +1,21 @@
+{
+  "algorithm": "PPO",
+  "stage": "s1",
+  "simulation": {
+    "backend": "mujoco",
+    "version": "4.0.1",
+    "physics_dt": 0.004166666666666667,
+    "settings": {
+      "velocity_gain": 200.0,
+      "position_gain": 2000.0,
+      "gravity_compensation": true,
+      "solver_iterations": 50
+    },
+    "mesh_collision": "convex_hull"
+  },
+  "steps": 30000000,
+  "global_step": 30000000,
+  "run_steps": 10000000,
+  "episodes": 299920,
+  "mean_return_last100": 290.71904124899885
+}

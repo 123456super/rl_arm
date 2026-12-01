@@ -1,0 +1,47 @@
+{
+  "status": "selected_experiment_baseline",
+  "preserved_at": "2026-12-01T15:20:51.598902+08:00",
+  "checkpoint": "s1_baseline.pt",
+  "checkpoint_sha256": "77f0562f1b877dcfeb9aee86a757ee6b3beb6ce4974d1111d3fa6aa653c7d91c",
+  "global_training_steps": 30000000,
+  "frozen_base_steps": 11000000,
+  "base_sha256": "6d90c72ea7507312039a37b85e01805e129b1a2c60b3028eb047458470f08098",
+  "source_run": "/home/c211/jxf/new/123/outputs/ppo/s1_shape_count_mix_resume_to30m_20261130_171121",
+  "reference_20m_package": "/home/c211/jxf/new/123/outputs/base_models/s1_shape_generalization_bidirectional_latched50_base11m",
+  "training_shapes": [
+    "box",
+    "cylinder",
+    "sphere",
+    "capsule"
+  ],
+  "held_out_shapes": [
+    "ellipsoid",
+    "polyhedron"
+  ],
+  "fixed5_evidence": "evaluations/fixed5_shapes_1000_each/summary.json",
+  "pending": [],
+  "handoff_review": "evaluations/handoff_review/findings.json",
+  "base_actor_exactly_unchanged_from_20m": true,
+  "known_limitations": [
+    "Two post-handoff wrist/sphere collisions reproduced; goal-only one-way Base handoff overrides clearance weighting."
+  ],
+  "retention_evidence": "evaluations/retention_counts_1to4/retention_summary.json",
+  "role": "S1 3000万步障碍物形状与数量混合训练实验基线",
+  "reviewed_at": "2026-12-01T16:06:53.945720+08:00",
+  "source_candidate": "/home/c211/jxf/new/123/outputs/base_models/s1_shape_count_mix_30m_candidate_bidirectional_latched50_base11m",
+  "reference_20m_checkpoint_sha256": "d43974a1820e2359533e4839c73e5b5da3b758b3f2223cf867e0d8e4412ceb67",
+  "evaluation_episodes": 11000,
+  "execution_uses_project_source": true,
+  "deployment_policy": "evaluation_policy.json",
+  "coverage": {
+    "counts_1to4": "box only, 1000 episodes per count, seeds 41001-42000",
+    "count_5": "seven shape groups, 1000 each, seeds 51001-52000"
+  },
+  "limitations": [
+    "The goal-only 50 mm permanent Base handoff overrides clearance attenuation after latching; two post-handoff wrist/sphere contact cases reproduced.",
+    "Counts 1-4 mixed-shape performance has not been evaluated as separate cohorts.",
+    "The convex-polyhedron holdout uses three discrete families and an 81-mesh catalogue."
+  ],
+  "finalized_at": "2026-12-01T16:07:46.263880+08:00",
+  "validation": "validation.json"
+}

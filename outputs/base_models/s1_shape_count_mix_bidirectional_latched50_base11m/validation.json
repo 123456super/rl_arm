@@ -1,0 +1,13 @@
+{
+  "validated_at": "2026-12-01T16:07:46.262563+08:00",
+  "status": "passed",
+  "archived_entry_point_smoke_episodes": 16,
+  "checkpoint_step": 30000000,
+  "embedded_base": true,
+  "deployment_mode": "bidirectional_latched",
+  "cutoff_m": 0.05,
+  "smoke_matches_retention_collision_flags": true,
+  "max_final_position_difference_m": 0.0,
+  "max_final_orientation_difference_rad": 0.0,
+  "wrapper_syntax": "passed"
+}

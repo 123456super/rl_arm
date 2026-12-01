@@ -1,0 +1,42 @@
+{
+  "version": "20m",
+  "checkpoint": "/home/c211/jxf/new/123/outputs/base_models/s1_shape_generalization_bidirectional_latched50_base11m/s1_baseline.pt",
+  "checkpoint_step": 20000000,
+  "shape": "mixed",
+  "seed": 51121,
+  "policy_batch_size": 16,
+  "length": 100,
+  "initial_position_m": 0.36546754837036133,
+  "obstacle_shapes": [
+    "cylinder",
+    "capsule",
+    "box",
+    "capsule",
+    "sphere"
+  ],
+  "goal_position": [
+    -0.1121319830417633,
+    0.658191978931427,
+    0.2521059513092041
+  ],
+  "first_base_handoff_step": null,
+  "handoff_state": null,
+  "final_position_m": 0.20447611808776855,
+  "final_orientation_rad": 0.4004637897014618,
+  "collision_steps": [],
+  "collision_before_steps": [],
+  "collision_after_steps": [],
+  "contacts": [],
+  "parameters": {
+    "base_full_m": 0.08,
+    "base_risk_m": 0.03,
+    "base_min_weight": 0.25,
+    "base_closing_full_m": 0.005,
+    "residual_full_m": 0.05,
+    "residual_limited_m": 0.08,
+    "residual_base_ratio": 0.25,
+    "goal_start_m": 0.1,
+    "goal_full_m": 0.075
+  },
+  "original_30m_csv_row": null
+}

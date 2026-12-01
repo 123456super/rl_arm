@@ -1,0 +1,93 @@
+{
+  "criteria": {
+    "final_position_m_max": 0.005,
+    "final_orientation_rad_max": 0.05,
+    "safe_requires_no_collision_in_entire_episode": true
+  },
+  "groups": {
+    "box": {
+      "episodes": 1000,
+      "final_pose_pass": 967,
+      "safe_final_pose_pass": 914,
+      "collision": 60,
+      "collision_before_base_handoff": 60,
+      "collision_after_base_handoff": 0,
+      "mean_scene_sampling_time_s": 1.3592645447801333,
+      "final_pose_pass_rate": 0.967,
+      "safe_final_pose_pass_rate": 0.914,
+      "collision_rate": 0.06
+    },
+    "cylinder": {
+      "episodes": 1000,
+      "final_pose_pass": 963,
+      "safe_final_pose_pass": 913,
+      "collision": 65,
+      "collision_before_base_handoff": 65,
+      "collision_after_base_handoff": 0,
+      "mean_scene_sampling_time_s": 1.3383949388330802,
+      "final_pose_pass_rate": 0.963,
+      "safe_final_pose_pass_rate": 0.913,
+      "collision_rate": 0.065
+    },
+    "sphere": {
+      "episodes": 1000,
+      "final_pose_pass": 966,
+      "safe_final_pose_pass": 934,
+      "collision": 40,
+      "collision_before_base_handoff": 40,
+      "collision_after_base_handoff": 0,
+      "mean_scene_sampling_time_s": 2.26464659558353,
+      "final_pose_pass_rate": 0.966,
+      "safe_final_pose_pass_rate": 0.934,
+      "collision_rate": 0.04
+    },
+    "capsule": {
+      "episodes": 1000,
+      "final_pose_pass": 960,
+      "safe_final_pose_pass": 930,
+      "collision": 38,
+      "collision_before_base_handoff": 38,
+      "collision_after_base_handoff": 0,
+      "mean_scene_sampling_time_s": 1.4344183317855932,
+      "final_pose_pass_rate": 0.96,
+      "safe_final_pose_pass_rate": 0.93,
+      "collision_rate": 0.038
+    },
+    "mixed": {
+      "episodes": 1000,
+      "final_pose_pass": 960,
+      "safe_final_pose_pass": 931,
+      "collision": 43,
+      "collision_before_base_handoff": 43,
+      "collision_after_base_handoff": 0,
+      "mean_scene_sampling_time_s": 1.236923850979656,
+      "final_pose_pass_rate": 0.96,
+      "safe_final_pose_pass_rate": 0.931,
+      "collision_rate": 0.043
+    },
+    "ellipsoid": {
+      "episodes": 1000,
+      "final_pose_pass": 951,
+      "safe_final_pose_pass": 915,
+      "collision": 49,
+      "collision_before_base_handoff": 49,
+      "collision_after_base_handoff": 0,
+      "mean_scene_sampling_time_s": 1.3322887500312646,
+      "final_pose_pass_rate": 0.951,
+      "safe_final_pose_pass_rate": 0.915,
+      "collision_rate": 0.049
+    },
+    "polyhedron": {
+      "episodes": 1000,
+      "final_pose_pass": 963,
+      "safe_final_pose_pass": 952,
+      "collision": 13,
+      "collision_before_base_handoff": 13,
+      "collision_after_base_handoff": 0,
+      "mean_scene_sampling_time_s": 1.7485564875891433,
+      "final_pose_pass_rate": 0.963,
+      "safe_final_pose_pass_rate": 0.952,
+      "collision_rate": 0.013
+    }
+  }
+}

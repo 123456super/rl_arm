@@ -1,0 +1,26 @@
+{
+  "status": "complete",
+  "started_at": "2026-12-01T15:22:54.695650+08:00",
+  "pid": 2553174,
+  "episodes_each": 1000,
+  "shape": "box",
+  "counts": [
+    1,
+    2,
+    3,
+    4
+  ],
+  "checkpoint": "/home/c211/jxf/new/123/outputs/base_models/s1_shape_count_mix_30m_candidate_bidirectional_latched50_base11m/s1_candidate.pt",
+  "seed_start": 41001,
+  "seed_end": 42000,
+  "num_envs": 16,
+  "completed": [
+    1,
+    2,
+    3,
+    4
+  ],
+  "active_count": 4,
+  "finished_at": "2026-12-01T16:02:26.458664+08:00",
+  "summary": "/home/c211/jxf/new/123/outputs/evaluation/s1_shape_count_30m_retention_20261201_152254/retention_summary.json"
+}

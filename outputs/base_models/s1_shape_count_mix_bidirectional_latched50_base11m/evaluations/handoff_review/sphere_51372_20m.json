@@ -1,0 +1,42 @@
+{
+  "version": "20m",
+  "checkpoint": "/home/c211/jxf/new/123/outputs/base_models/s1_shape_generalization_bidirectional_latched50_base11m/s1_baseline.pt",
+  "checkpoint_step": 20000000,
+  "shape": "sphere",
+  "seed": 51372,
+  "policy_batch_size": 16,
+  "length": 100,
+  "initial_position_m": 0.6414933204650879,
+  "obstacle_shapes": [
+    "sphere",
+    "sphere",
+    "sphere",
+    "sphere",
+    "sphere"
+  ],
+  "goal_position": [
+    0.5963498950004578,
+    0.020019875839352608,
+    0.3754337430000305
+  ],
+  "first_base_handoff_step": null,
+  "handoff_state": null,
+  "final_position_m": 1.1427353620529175,
+  "final_orientation_rad": 1.2065436840057373,
+  "collision_steps": [],
+  "collision_before_steps": [],
+  "collision_after_steps": [],
+  "contacts": [],
+  "parameters": {
+    "base_full_m": 0.08,
+    "base_risk_m": 0.03,
+    "base_min_weight": 0.25,
+    "base_closing_full_m": 0.005,
+    "residual_full_m": 0.05,
+    "residual_limited_m": 0.08,
+    "residual_base_ratio": 0.25,
+    "goal_start_m": 0.1,
+    "goal_full_m": 0.075
+  },
+  "original_30m_csv_row": null
+}
