@@ -1,17 +1,15 @@
-"""30 mm margin curve, historical compatibility and unchanged execution."""
-from copy import deepcopy
+"""30 mm margin curve, validation and reward integration."""
 from pathlib import Path
 
 import numpy as np
 import pytest
 
-from rl_risk_sac.envs.thesis_homotopy_env_reduced_observation import ThesisHomotopyEnv
 from rl_risk_sac.envs.thesis_reward import compute_step_reward
 from rl_risk_sac.tasks.reference_reaching import clearance_margin_penalty, reference_ppo_reward
 from rl_risk_sac.utils.config import load_config, validate_config
 
 ROOT = Path(__file__).resolve().parents[1]
-CONFIG = ROOT / "configs/experiments/paper_s1_single_obb_smooth_10deg_delta3_horizon120_2m.yaml"
+CONFIG = ROOT / "configs/experiments/paper_s1_shape_count_mix_resume10m.yaml"
 
 
 def penalty(values, **changes):
@@ -113,6 +111,7 @@ def test_margin_is_deducted_once_and_keeps_collision_costs(distance, near):
     config = load_config(CONFIG)
     reward_config = config["thesis"]["reward"]
     parameters = dict(reward_config)
+    parameters["reference_clearance_process_minimum"] = False
     # Runtime parameter names omit the physical-unit suffix.
     parameters["reference_obstacle_threshold"] = parameters.pop("reference_obstacle_threshold_m")
     parameters["reference_clearance_guard_distance"] = parameters.pop("reference_clearance_guard_distance_m")
@@ -128,41 +127,3 @@ def test_margin_is_deducted_once_and_keeps_collision_costs(distance, near):
     assert result.fields["reference_near_penalty"] == pytest.approx(near)
     assert result.fields["reference_collision_penalty"] == 100.
     assert result.reward == pytest.approx(result.fields["r_goal"]-near-100.)
-
-
-def test_environment_routes_curve_without_changing_physics_or_observations():
-    cfg = load_config(CONFIG)
-    cfg["device"] = "cpu"
-    cfg["device_selection"]["print_summary"] = False
-    old = deepcopy(cfg)
-    old["thesis"]["reward"].update(reference_proximity_mode="dual_zone_envelope",
-        reference_clearance_margin_only=False,
-        reference_obstacle_clearance_weight=5., reference_obstacle_clearance_power=2.,
-        reference_clearance_guard_distance_m=.01, reference_clearance_guard_weight=20.)
-    envs = []
-    try:
-        envs = [ThesisHomotopyEnv(c) for c in (old, cfg)]
-        initial = []
-        for env in envs:
-            env.configure_episode("static", terminate_on_success=False)
-            initial.append(env.reset(seed=41001)[0])
-        np.testing.assert_array_equal(*initial)
-        rng = np.random.default_rng(11)
-        for _ in range(3):
-            action = rng.uniform(-.08,.08,6).astype(np.float32)
-            old_result, new_result = [env.step(action, base_clearance_changes=np.zeros(8)) for env in envs]
-            np.testing.assert_array_equal(old_result[0], new_result[0])
-            for a,b in zip(envs[0].robot.joint_state_exact(), envs[1].robot.joint_state_exact()):
-                np.testing.assert_array_equal(a,b)
-            info = new_result[-1]
-            geometry = envs[1]._aggregate_obstacle_geometries(envs[1]._safety_geometries())
-            cost,_ = penalty(geometry.distances[geometry.clearance_mask])
-            assert info["near_clearance_source"] == "envelope_endpoint"
-            assert info["reference_proximity_mode"] == "clearance_margin_envelope"
-            assert info["reference_near_penalty"] == pytest.approx(cost)
-            assert new_result[1] == pytest.approx(info["r_goal"]-cost-info["reference_collision_penalty"])
-            assert info["controller_updates"] == 50
-            assert info["executed_substeps"] == 96
-    finally:
-        for env in envs:
-            env.close()

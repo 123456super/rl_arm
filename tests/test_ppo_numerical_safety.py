@@ -69,7 +69,10 @@ class PPONumericalSafetyTests(unittest.TestCase):
             for left, right in zip(actual, expected):
                 self.same_state(left, right)
         else:
-            self.assertEqual(actual, expected)
+            if isinstance(actual, float) and isinstance(expected, float):
+                self.assertAlmostEqual(actual, expected, places=15)
+            else:
+                self.assertEqual(actual, expected)
 
     def artifact(self, error):
         self.assertTrue(error.diagnostic_path.is_file())
@@ -93,7 +96,7 @@ class PPONumericalSafetyTests(unittest.TestCase):
         self.assertEqual(agent.max_abs_log_ratio, 20)
         self.assertTrue(agent.actor_std_lr_adaptation)
         self.assertEqual(agent.actor_std_lr_ema_decay, .95)
-        self.assertEqual(agent.actor_lr_min, 1e-5)
+        self.assertEqual(agent.actor_lr_min, 3e-6)
 
     def test_training_uses_configured_fixed_discount(self):
         rewards = np.zeros((100, 8), dtype=np.float32)
@@ -117,10 +120,19 @@ class PPONumericalSafetyTests(unittest.TestCase):
         actor_lr, critic_lr = agent._apply_learning_rate_schedule(.25)
         expected_ema = .95 * initial_std + .05 * learned_std
         self.assertAlmostEqual(agent.actor_std_ema, expected_ema, places=8)
-        self.assertAlmostEqual(
-            actor_lr, 3e-4 * .75 * expected_ema / initial_std, places=10
+        scheduled_actor_lr = (
+            config["ppo"]["actor_lr"] * .75
+            + config["ppo"]["actor_lr_final"] * .25
         )
-        self.assertAlmostEqual(critic_lr, 3e-4 * .75, places=10)
+        self.assertAlmostEqual(
+            actor_lr, scheduled_actor_lr * expected_ema / initial_std, places=10
+        )
+        self.assertAlmostEqual(
+            critic_lr,
+            config["ppo"]["critic_lr"] * .75
+            + config["ppo"]["critic_lr_final"] * .25,
+            places=10,
+        )
 
     def test_resume_budget_extension_cannot_raise_checkpoint_learning_rates(self):
         config = load_config(ROOT / "configs/experiments/paper_full.yaml")
@@ -248,7 +260,7 @@ class PPONumericalSafetyTests(unittest.TestCase):
             not torch.equal(value, value_before[key])
             for key, value in agent.value.state_dict().items()
         ))
-        self.assertAlmostEqual(agent.actor_optimizer.param_groups[0]["lr"], 3.0e-4)
+        self.assertAlmostEqual(agent.actor_optimizer.param_groups[0]["lr"], 5.0e-6)
         agent.validate_training_state()
 
     def test_post_step_log_ratio_rejects_only_candidate_actor_step(self):

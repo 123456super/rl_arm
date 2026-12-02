@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import warnings
 from typing import Any
 
 import numpy as np
@@ -12,7 +11,7 @@ from rl_risk_sac.algorithms.networks import ObstacleSetEncoder, mlp
 from rl_risk_sac.tasks.reference_reaching import (
     BASE_CLEARANCE_DELTA_FEATURE_DIM,
     REFERENCE_BASE_OBSERVATION_DIM,
-    REFERENCE_LEGACY_BASE_OBSERVATION_DIM,
+    REFERENCE_VECTOR_ERROR_END,
     RESIDUAL_BASE_OBSERVATION_DIM,
     RESIDUAL_HANDOFF_GOAL_BASE_M,
     compose_base_residual_action,
@@ -21,11 +20,10 @@ from rl_risk_sac.tasks.reference_reaching import (
 )
 
 from rl_risk_sac.algorithms.ppo_core import PPOTrainingCore, _require_finite
-from rl_risk_sac.algorithms.reaching_network import load_reaching_actor
 from rl_risk_sac.tasks.s0_reaching import S0_OBSERVATION_DIM, S0_PLANE_FEATURE_DIM, S0_POLICY_CONTRACT, s0_state_from_reference, s0_observation_affine
 
 def _quaternion_from_euler(euler_rad: list[float]) -> np.ndarray:
-    """PyBullet-compatible roll-pitch-yaw to ``[x, y, z, w]``."""
+    """Extrinsic XYZ roll-pitch-yaw to ``[x, y, z, w]``."""
     roll, pitch, yaw = (float(value) for value in euler_rad)
     cr, sr = np.cos(roll * 0.5), np.sin(roll * 0.5)
     cp, sp = np.cos(pitch * 0.5), np.sin(pitch * 0.5)
@@ -136,11 +134,19 @@ class AvoidancePPOAgent(PPOTrainingCore):
             self.obstacle_encoding_dim,
         ).to(self.device)
         network_input_dim = REFERENCE_BASE_OBSERVATION_DIM + self.obstacle_encoding_dim
-        self.actor = mlp(REFERENCE_BASE_OBSERVATION_DIM, hidden, action_dim, activation="tanh", orthogonal_init=True, output_gain=0.01).to(self.device)
-        self.base_direct_plane_input = False
-        self.base_plane_enabled = None
-        self.base_observation_scaling = None
-        self.base_observation_scale = self.base_observation_offset = None
+        self.actor = mlp(S0_OBSERVATION_DIM, hidden, action_dim, activation="tanh", orthogonal_init=True, output_gain=0.01).to(self.device)
+        self.base_direct_plane_input = True
+        self.base_plane_enabled = self.mounting_plane_in_safety_set
+        self.base_observation_scaling = {
+            "joint_lower_limits_rad": list(thesis["joint_position_lower_limits_rad"]),
+            "joint_upper_limits_rad": list(thesis["joint_position_upper_limits_rad"]),
+            "position_error_scale_m": float(
+                thesis["s0_observation_scaling"]["position_error_scale_m"]
+            ),
+        }
+        scale, offset = s0_observation_affine(self.base_observation_scaling)
+        self.base_observation_scale = torch.as_tensor(scale, device=self.device)
+        self.base_observation_offset = torch.as_tensor(offset, device=self.device)
         # A zero-mean incremental policy initially asks the controller to hold
         # the current pose; exploration supplies the first joint changes.
         with torch.no_grad():
@@ -278,7 +284,7 @@ class AvoidancePPOAgent(PPOTrainingCore):
                 # Joint positions only; omit absolute TCP/goal poses at 6:20.
                 obs[..., :6],
                 # Pose-error vectors only; omit scalar errors at 20:22.
-                obs[..., 22:REFERENCE_LEGACY_BASE_OBSERVATION_DIM],
+                obs[..., 22:REFERENCE_VECTOR_ERROR_END],
             ],
             dim=-1,
         )
@@ -303,8 +309,6 @@ class AvoidancePPOAgent(PPOTrainingCore):
 
 
     def _base_actor_input(self, obs: torch.Tensor) -> torch.Tensor:
-        if not self.base_direct_plane_input:
-            return obs[..., :REFERENCE_BASE_OBSERVATION_DIM]
         # The environment appends the mounting plane after external obstacles.
         # Feed only that row to the frozen S0 Base, never the obstacle set.
         start = REFERENCE_BASE_OBSERVATION_DIM
@@ -388,9 +392,14 @@ class AvoidancePPOAgent(PPOTrainingCore):
         self,
         obs: torch.Tensor,
     ) -> Normal:
-        mean = self._latent_policy_components(obs)[0]
+        return self._distribution_and_base(obs)[0]
+
+
+    def _distribution_and_base(self, obs: torch.Tensor) -> tuple[Normal, torch.Tensor]:
+        """Keep the frozen Base output for the bounded-action Jacobian too."""
+        mean, base, _ = self._latent_policy_components(obs)
         log_std = self.actor_log_std.clamp(-5.0, 1.0).expand_as(mean)
-        return Normal(mean, log_std.exp())
+        return Normal(mean, log_std.exp()), base
 
 
     def _log_prob(
@@ -399,7 +408,7 @@ class AvoidancePPOAgent(PPOTrainingCore):
         action: torch.Tensor,
         std_scale: torch.Tensor | None = None,
     ) -> torch.Tensor:
-        dist = self._dist(obs)
+        dist, base = self._distribution_and_base(obs)
         if std_scale is not None:
             dist = Normal(dist.mean, dist.stddev * std_scale)
         log_prob = dist.log_prob(action).sum(-1)
@@ -407,7 +416,6 @@ class AvoidancePPOAgent(PPOTrainingCore):
             # Rollouts store the pre-squash total action, never an inverse tanh
             # of a rounded/saturated executed action. Base is frozen, so this
             # state-dependent bijection is identical for old/new PPO ratios.
-            base = torch.tanh(self.actor(self._base_actor_input(obs))) * self.action_limit
             log_prob = log_prob - self._residual_log_jacobian(action, base)
         return log_prob
 
@@ -527,10 +535,9 @@ class AvoidancePPOAgent(PPOTrainingCore):
                 else "gaussian"
             ),
             "actor": self.actor.state_dict(),
-            "base_input_contract": S0_POLICY_CONTRACT if self.base_direct_plane_input else "legacy_state34",
+            "base_input_contract": S0_POLICY_CONTRACT,
             "base_plane_enabled": self.base_plane_enabled,
             "base_observation_scaling": self.base_observation_scaling,
-            "base_checkpoint_provenance": getattr(self, 'base_checkpoint_provenance', None),
             "residual_actor": self.residual_actor.state_dict(),
             "actor_obstacle_encoder": self.actor_obstacle_encoder.state_dict(),
             "actor_log_std": self.actor_log_std.detach().cpu(),
@@ -556,36 +563,24 @@ class AvoidancePPOAgent(PPOTrainingCore):
 
     def _load_base_modules(self, state):
         is_s0 = state.get("stage", "s0") == "s0"
-        contract = state.get("policy_contract") if is_s0 else state.get("base_input_contract", "legacy_state34")
+        contract = state.get("policy_contract") if is_s0 else state.get("base_input_contract")
         if state.get("actor_plane_encoder") is not None or state.get("base_plane_encoder") is not None:
             raise ValueError("encoded-plane Base checkpoints are incompatible with direct plane inputs")
-        if contract not in {S0_POLICY_CONTRACT, "legacy_state34"}:
-            raise ValueError("unsupported frozen Base input contract")
-        hidden = [self.actor[0].out_features, self.actor[2].out_features]
-        direct_plane_input = contract == S0_POLICY_CONTRACT
-        if direct_plane_input:
-            enabled = state.get("plane_enabled") if is_s0 else state.get("base_plane_enabled")
-            if enabled != self.mounting_plane_in_safety_set:
-                raise ValueError("frozen Base mounting-plane setting differs from environment")
-            scaling = state.get("observation_scaling") if is_s0 else state.get("base_observation_scaling")
-            if scaling is None:
-                raise ValueError("frozen Base checkpoint is missing observation scaling")
-            scale, offset = s0_observation_affine(scaling)
-            width = S0_OBSERVATION_DIM
-            if self.actor[0].in_features != width:
-                self.actor = mlp(width, hidden, self.action_dim, activation="tanh").to(self.device)
-            self.actor.load_state_dict(state["actor"])
-        else:
-            enabled = None
-            scaling = None
-            if self.actor[0].in_features != REFERENCE_BASE_OBSERVATION_DIM:
-                self.actor = mlp(REFERENCE_BASE_OBSERVATION_DIM, hidden, self.action_dim, activation="tanh").to(self.device)
-            load_reaching_actor(self.actor, state["actor"])
-        self.base_direct_plane_input = direct_plane_input
+        if contract != S0_POLICY_CONTRACT:
+            raise ValueError("frozen Base requires the direct 29-D S0 input contract")
+        enabled = state.get("plane_enabled") if is_s0 else state.get("base_plane_enabled")
+        if enabled != self.mounting_plane_in_safety_set:
+            raise ValueError("frozen Base mounting-plane setting differs from environment")
+        scaling = state.get("observation_scaling") if is_s0 else state.get("base_observation_scaling")
+        if scaling is None:
+            raise ValueError("frozen Base checkpoint is missing observation scaling")
+        scale, offset = s0_observation_affine(scaling)
+        self.actor.load_state_dict(state["actor"])
+        self.base_direct_plane_input = True
         self.base_plane_enabled = enabled
         self.base_observation_scaling = scaling
-        self.base_observation_scale = torch.as_tensor(scale, device=self.device) if direct_plane_input else None
-        self.base_observation_offset = torch.as_tensor(offset, device=self.device) if direct_plane_input else None
+        self.base_observation_scale = torch.as_tensor(scale, device=self.device)
+        self.base_observation_offset = torch.as_tensor(offset, device=self.device)
         for parameter in self.actor.parameters():
             parameter.requires_grad_(False)
 
@@ -614,18 +609,12 @@ class AvoidancePPOAgent(PPOTrainingCore):
 
     def _check_residual_action_contract(self, state: dict[str, Any]) -> None:
         saved_limit = state.get("residual_joint_delta_limit_rad")
-        if saved_limit is not None and (
-            self.residual_action_limit is None
-            or not np.isclose(float(saved_limit), self.residual_action_limit, rtol=0, atol=1e-12)
+        if (saved_limit is None) != (self.residual_action_limit is None):
+            raise ValueError("checkpoint Residual action bound differs from configuration")
+        if saved_limit is not None and not np.isclose(
+            float(saved_limit), self.residual_action_limit, rtol=0, atol=1e-12
         ):
             raise ValueError("checkpoint Residual action bound differs from configuration")
-        if saved_limit is None and self.residual_action_limit is not None:
-            warnings.warn(
-                "Initializing bounded Residual actions from an unbounded checkpoint: "
-                "network weights are retained, but executed actions now use the "
-                "configured tanh bound; collect a fresh rollout before updating PPO.",
-                UserWarning, stacklevel=2,
-            )
 
 
     def initialize_from_stage_checkpoint(
@@ -690,7 +679,6 @@ class AvoidancePPOAgent(PPOTrainingCore):
         self.actor_std_ema = float(state.get(
             "actor_std_ema", self.actor_log_std.clamp(-5.0, 1.0).exp().mean().detach().cpu(),
         ))
-        self.base_checkpoint_provenance = state.get('base_checkpoint_provenance')
         self.validate_training_state()
 
 

@@ -8,12 +8,12 @@ from copy import deepcopy
 from pathlib import Path
 
 import numpy as np
-import pybullet as p
+from rl_risk_sac.simulation import mujoco_backend as p
+from rl_risk_sac.simulation import simulation_metadata, warn_checkpoint_engine
 import torch
 
 from rl_risk_sac.algorithms.thesis_ppo import ThesisPPOAgent, load_policy_for_evaluation
 from rl_risk_sac.envs.thesis_homotopy_env_reduced_observation import ThesisHomotopyEnv
-from rl_risk_sac.utils.frozen_base import add_frozen_base_arguments
 
 
 def contract() -> dict[str, object]:
@@ -30,7 +30,6 @@ def vector_fields(prefix: str, values: np.ndarray) -> dict[str, float]:
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--checkpoint", type=Path, required=True)
-    add_frozen_base_arguments(parser)
     parser.add_argument("--seeds", type=int, nargs="+", required=True)
     parser.add_argument("--device")
     parser.add_argument(
@@ -76,6 +75,7 @@ def main() -> None:
 
     checkpoint = args.checkpoint.resolve()
     payload = torch.load(checkpoint, map_location="cpu", weights_only=False)
+    warn_checkpoint_engine(payload)
     config = deepcopy(payload["config"])
     if args.device:
         config["device"] = args.device
@@ -96,8 +96,7 @@ def main() -> None:
     agent = ThesisPPOAgent(
         int(env.observation_space.shape[0]), int(env.action_space.shape[0]), config
     )
-    load_policy_for_evaluation(agent, payload["agent"],
-        base_actor_checkpoint=args.base_actor_checkpoint, use_checkpoint_base=args.use_checkpoint_base)
+    load_policy_for_evaluation(agent, payload["agent"])
     rows: list[dict[str, object]] = []
     try:
         original_collision_events = env._collision_events
@@ -249,6 +248,8 @@ def main() -> None:
                     **vector_fields("link_clearance", info["distance_body"]),
                 }
                 rows.append(row)
+                row["simulation_backend"] = "mujoco"
+                row["simulation_version"] = simulation_metadata(config)["version"]
                 observation = next_observation
                 if terminated or truncated:
                     break

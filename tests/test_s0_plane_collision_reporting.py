@@ -16,7 +16,7 @@ def test_transient_plane_contact_is_reported_penalized_and_does_not_terminate(
     root = Path(__file__).resolve().parents[1]
     cfg = load_config(
         root / "configs/experiments/"
-        "paper_s0_cb31_10deg_horizon120_delta3_horizontal_tool_smooth5m.yaml"
+        "paper_full.yaml"
     )
     cfg["device"] = "cpu"
     cfg["device_selection"]["print_summary"] = False

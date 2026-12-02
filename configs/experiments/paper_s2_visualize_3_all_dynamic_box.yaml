@@ -1,0 +1,13 @@
+# Replay group for visible avoidance: three simultaneously moving boxes.
+includes:
+  - paper_s2_visualize_3_all_dynamic_mixed.yaml
+thesis:
+  static_obstacle_shape_probabilities:
+    box: 1.0
+    cylinder: 0.0
+    sphere: 0.0
+    capsule: 0.0
+    ellipsoid: 0.0
+    polyhedron_octahedron: 0.0
+    polyhedron_prism: 0.0
+    polyhedron_beveled: 0.0

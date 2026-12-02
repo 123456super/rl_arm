@@ -30,7 +30,10 @@ from rl_risk_sac.tasks.reference_reaching import (
     clearance_limited_residual_scale,
 )
 from rl_risk_sac.utils.config import deep_update, load_config
-from rl_risk_sac.utils.frozen_base import add_frozen_base_arguments
+from rl_risk_sac.simulation.obstacle_primitives import (
+    EVALUATION_GROUPS, OBSTACLE_KINDS, apply_evaluation_shape,
+)
+from rl_risk_sac.simulation import simulation_metadata, warn_checkpoint_engine
 
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -127,6 +130,18 @@ def new_stats(info: dict) -> dict[str, object]:
         "dynamic_obstacle_count": int(info.get("dynamic_obstacle_count", 0)),
         "static_obstacle_count": int(info.get("static_obstacle_count", 0)),
         "obstacle_layout": str(info.get("obstacle_layout", "none")),
+        "obstacle_shapes": "|".join(info.get("obstacle_shapes", ())),
+        "scene_geometry_digest": str(info.get("scene_geometry_digest", "")),
+        **{f"{kind}_obstacle_count": sum(item == kind for item in info.get("obstacle_shapes", ()))
+           for kind in OBSTACLE_KINDS},
+        "obstacle_sampling_time_s": float(info.get("obstacle_sampling_time_s", 0.)),
+        "obstacle_sampling_proposals": int(info.get("obstacle_sampling_proposals", 0)),
+        "scene_sampling_attempts": int(info.get("scene_sampling_attempts", 0)),
+        "collision_before_base_handoff": False,
+        "collision_after_base_handoff": False,
+        "first_goal50_step": 0,
+        "collision_after_goal50": False,
+        "residual_active_after_goal50": False,
         "grounded_obstacle_count": int(info.get("grounded_obstacle_count", 0)),
         "suspended_obstacle_count": int(info.get("suspended_obstacle_count", 0)),
         "path_relevant_obstacle_count": int(
@@ -275,7 +290,8 @@ def bidirectional_parameters(args: argparse.Namespace) -> dict[str, float]:
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--checkpoint", type=Path, required=True)
-    add_frozen_base_arguments(parser)
+    parser.add_argument('--allow-stage-transfer', action='store_true',
+                        help='Explicitly initialize S2 evaluation from compatible S1 weights; no training.')
     parser.add_argument(
         "--config", type=Path,
         help=(
@@ -285,6 +301,8 @@ def main() -> None:
     )
     parser.add_argument("--episodes", type=int, default=1000)
     parser.add_argument("--num-envs", type=int, default=8)
+    parser.add_argument("--progress-every", type=int, default=100,
+                        help="Print completed episode counts at this interval; 0 disables progress logs.")
     parser.add_argument('--cpu-ids', type=int, nargs='+',
                         help='Execution-only worker CPU affinity override, one CPU per environment.')
     parser.add_argument("--seed", type=int, default=41001)
@@ -294,6 +312,8 @@ def main() -> None:
         default="mixture",
     )
     parser.add_argument("--device")
+    parser.add_argument("--static-obstacle-shape", choices=EVALUATION_GROUPS,
+                        help="Native geometry; mixed retains the original four kinds; polyhedron samples three convex families. Static scenes only.")
     parser.add_argument('--base-only', action='store_true',
                         help='Execute only this checkpoint\'s frozen Base; never evaluate Residual.')
     parser.add_argument('--paired-failures-from', type=Path,
@@ -379,6 +399,8 @@ def main() -> None:
                 parser.error('near_goal limiter requires cutoff < goal-full < goal-start')
     if args.episodes < 1 or args.num_envs < 1:
         parser.error("episodes and num-envs must be positive")
+    if args.progress_every < 0:
+        parser.error("progress-every must be non-negative")
     if args.paired_failures_from and (not args.base_only or args.scene != 'none'):
         parser.error('--paired-failures-from requires --base-only --scene none')
     if (
@@ -389,6 +411,7 @@ def main() -> None:
 
     checkpoint = args.checkpoint.resolve()
     payload = torch.load(checkpoint, map_location="cpu", weights_only=False)
+    warn_checkpoint_engine(payload)
     if not isinstance(payload, dict) or "config" not in payload:
         raise ValueError("checkpoint must contain its training config")
     saved_config = deepcopy(payload["config"])
@@ -420,6 +443,10 @@ def main() -> None:
     if args.device:
         config["device"] = args.device
     config["seed"] = args.seed
+    if args.static_obstacle_shape is not None:
+        if args.scene != "static" or stage == "s0":
+            parser.error("--static-obstacle-shape requires an S1/S2 --scene static evaluation")
+        apply_evaluation_shape(config["thesis"], args.static_obstacle_shape)
     config["thesis"]["stage"] = stage
     config["thesis"]["simple_reaching_mode"] = stage == "s0"
     config["thesis"]["blocking_obstacle_mode"] = stage != "s0"
@@ -440,12 +467,13 @@ def main() -> None:
     template = ThesisHomotopyEnv(config)
     obs_dim = int(template.observation_space.shape[0])
     action_dim = int(template.action_space.shape[0])
+    prediction_times = template.dynamic_prediction_times.tolist()
     plane_clearance_enabled = template._plane_clearance_enabled.copy()
     template.close()
     agent = ThesisPPOAgent(obs_dim, action_dim, config)
     checkpoint_load_mode = load_evaluation_checkpoint(
         agent, payload["agent"] if "agent" in payload else payload,
-        base_actor_checkpoint=args.base_actor_checkpoint, use_checkpoint_base=args.use_checkpoint_base,
+        allow_stage_transfer=args.allow_stage_transfer,
     )
     if (args.clearance_residual_limit or bidirectional) and not getattr(agent, 'base_clearance_prediction_enabled', False):
         parser.error('clearance weighting requires an S1/S2 checkpoint with eight Base predictions')
@@ -628,6 +656,7 @@ def main() -> None:
             reset_seeds = {}
             for index, worker in enumerate(workers):
                 observation, reward, _cost, terminated, truncated, info = results[worker]
+                error_before_step = float(current_position_errors[worker])
                 observations[worker] = observation
                 current_position_errors[worker] = float(info["goal_error_norm"])
                 current_obstacle_clearances[worker] = float(info["d_min"])
@@ -654,8 +683,16 @@ def main() -> None:
                 stat = stats[worker]
                 stat["return"] = float(stat["return"]) + adjusted_reward
                 stat["length"] = int(stat["length"]) + 1
+                # Same position threshold for both modes, independent of their latch behavior.
+                if error_before_step <= .05 and not stat['first_goal50_step']:
+                    stat['first_goal50_step'] = int(stat['length'])
+                if stat['first_goal50_step']:
+                    stat['collision_after_goal50'] |= bool(info['collision'])
+                    stat['residual_active_after_goal50'] |= bool(residual_authority[index] > 1.e-7)
                 handoff_now = (bool(base_handoff_latched[worker]) if bidirectional_latched
                                else not bidirectional and bool(residual_disabled[index]))
+                if info["collision"]:
+                    stat["collision_after_base_handoff" if handoff_now else "collision_before_base_handoff"] = True
                 if handoff_now and not stat["first_base_handoff_step"]:
                     stat["first_base_handoff_step"] = int(stat["length"])
                 if stat["_previous_residual_disabled"] and not residual_disabled[index]:
@@ -830,6 +867,14 @@ def main() -> None:
                             'paired_source_collision': paired_cases[episode_id]['collision'] == 'True',
                         } if paired_cases else {}),
                     })
+                    if args.progress_every and (len(rows) % args.progress_every == 0 or len(rows) == args.episodes):
+                        safe_count = sum(
+                            float(row["final_position_m"]) <= .005
+                            and float(row["final_orientation_rad"]) <= .05
+                            and not bool(row["collision"]) for row in rows)
+                        print(f"[eval] completed={len(rows)}/{args.episodes} "
+                              f"safe_final={safe_count}/{len(rows)} "
+                              f"elapsed_s={perf_counter() - started:.1f}", flush=True)
                     if next_episode_id < args.episodes:
                         active_episode_ids[worker] = next_episode_id
                         reset_requests[worker] = episode_contract(
@@ -892,6 +937,7 @@ def main() -> None:
     ]
     report = {
         "kind": "deterministic_thesis_ppo_evaluation",
+        "simulation": simulation_metadata(config),
         "stage": stage,
         "scene_selection": args.scene,
         "episodes": args.episodes,
@@ -904,8 +950,19 @@ def main() -> None:
         "checkpoint": str(checkpoint),
         "checkpoint_step": int(payload.get("global_step", payload.get("step", 0))),
         "checkpoint_load_mode": checkpoint_load_mode,
-        "frozen_base": getattr(agent, 'base_checkpoint_provenance', None),
-        "use_checkpoint_base": args.use_checkpoint_base,
+        "dynamic_prediction": {
+            'enabled': bool(config['thesis']['dynamic_prediction']['enabled']),
+            'checkpoint': config['thesis']['dynamic_prediction']['checkpoint'],
+            'horizon_times_s': prediction_times,
+            'margin_m': config['thesis']['dynamic_prediction']['margin_m'],
+            'obstacle_speed_m_s': config['thesis']['obstacle_speed'],
+            'endpoint_clearance_scope': config['thesis'].get('dynamic_endpoint_clearance_scope', 'full_path'),
+        },
+        "goal50_phase": {
+            'entered_episodes': sum(bool(row['first_goal50_step']) for row in rows),
+            'collision_after_entering_episodes': sum(bool(row['collision_after_goal50']) for row in rows),
+            'residual_active_after_entering_episodes': sum(bool(row['residual_active_after_goal50']) for row in rows),
+        },
         "network_type": type(agent).__name__,
         "environment_observation_dim": agent.environment_obs_dim,
         "actor_input_dim": agent.actor[0].in_features,
@@ -944,6 +1001,17 @@ def main() -> None:
             "clearance_base": RESIDUAL_HANDOFF_CLEARANCE_BASE_M,
         },
         "scene_mixture": config["thesis"]["scene_mixture"][stage],
+        "obstacle_shape_probabilities": config["thesis"].get("static_obstacle_shape_probabilities", {"box": 1.0}),
+        "obstacle_geometry_source": "native_convex_geometry",
+        "polyhedron_catalogue": {
+            "families": ["octahedron", "hexagonal_prism", "beveled_box"],
+            "half_extents_grid_m": [.06, .10, .14], "mesh_count": 81,
+            "compiler_mesh_frame_applied": True,
+        } if args.static_obstacle_shape == "polyhedron" else None,
+        "collision_by_handoff": {
+            "before": sum(bool(row["collision_before_base_handoff"]) for row in rows),
+            "after": sum(bool(row["collision_after_base_handoff"]) for row in rows),
+        },
         "metrics": {
             name: metric([float(row[name]) for row in rows])
             for name in numeric_columns

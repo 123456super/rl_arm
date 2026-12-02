@@ -5,7 +5,7 @@ from types import MethodType
 from unittest.mock import patch
 
 import numpy as np
-import pybullet as p
+from rl_risk_sac.simulation import mujoco_backend as p
 import pytest
 
 from rl_risk_sac.envs.thesis_homotopy_env_reduced_observation import ThesisHomotopyEnv
@@ -36,7 +36,18 @@ def legacy_geometry(_query, envelope):
     return key, envelope.center.tolist(), legacy_quaternion(envelope.start, envelope.end)
 
 
-def legacy_clearances(self):
+def legacy_clearances(self, *, joint_positions=None):
+    if joint_positions is not None:
+        saved = p.saveState(physicsClientId=self.client_id)
+        try:
+            _, velocities = self.robot.joint_state_exact()
+            for link, position, velocity in zip(self.robot.joint_ids, joint_positions, velocities, strict=True):
+                p.resetJointState(self.robot_id, link, position, targetVelocity=velocity,
+                                 physicsClientId=self.client_id)
+            return legacy_clearances(self)
+        finally:
+            p.restoreState(saved, physicsClientId=self.client_id)
+            p.removeState(saved, physicsClientId=self.client_id)
     envelopes, rows = self.robot.envelopes(), []
     if self.obstacle_id is not None:
         for index in range(len(self.obstacle_positions)):
@@ -106,12 +117,51 @@ def test_prepared_geometry_survives_query_client_cache_reset_without_recomputing
         query.close()
 
 
+@pytest.mark.parametrize('count', [0, 1, 2, 5, 17])
+@pytest.mark.parametrize('cache_size', [12, 256])
+def test_multi_obb_distances_exactly_match_rowwise_with_cache_and_capacity_growth(count, cache_size):
+    rng = np.random.default_rng(622)
+    query, reference = EnvelopeDistanceQuery(cache_size), EnvelopeDistanceQuery()
+    envelopes = [EnvelopeState(
+        rng.uniform(-.1, .1, 3), rng.uniform(-.2, .2, 3),
+        .06, str(i), 'link', ['sphere', 'cylinder', 'capsule'][i % 3], (1., 0., 0.))
+        for i in range(8)]
+    try:
+        for frame in range(4):
+            # Overlap and separated poses; changing OBB sizes forces cache resets.
+            obbs = [(rng.uniform(-.1, .1, 3) + (i % 2) * .4,
+                     rng.uniform(.04, .12, 3),
+                     p.getQuaternionFromEuler(rng.uniform(-3., 3., 3)))
+                    for i in range(count)]
+            actual = query.closest_distances_many(envelopes, obbs)
+            expected = (np.stack([reference.closest_distances(envelopes, *obb) for obb in obbs])
+                        if obbs else np.empty((0, 8), dtype=np.float32))
+            np.testing.assert_array_equal(actual, expected)
+            assert len(query.shapes) <= cache_size
+            if count >= 2:
+                assert actual.min() < 0. < actual.max()
+            if query.client_id is not None:
+                assert p.getNumBodies(physicsClientId=query.client_id) == 0
+            envelopes[0].end[0] += .01
+        with pytest.raises(ValueError, match='count'):
+            query.closest_distances_many(envelopes, [], prepared_geometry=())
+    finally:
+        query.close()
+        reference.close()
+
+
 @pytest.mark.parametrize('scene,count', [('static', 1), ('static', 2), ('none', 1), ('dynamic', 1), ('hybrid', 1)])
 def test_full_process_reward_prediction_controller_and_physics_match_legacy(scene, count):
-    cfg = load_config(ROOT/'configs/experiments/paper_s1_single_obb_margin30_process_finetune2m.yaml')
+    cfg = load_config(ROOT/'configs/experiments/paper_s1_shape_count_mix_resume10m.yaml')
     cfg['device'] = 'cpu'
     cfg['device_selection']['print_summary'] = False
     cfg['thesis']['static_obstacle_count_probabilities'] = {count: 1.}
+    cfg['thesis']['static_obstacle_box_episode_probability'] = 0.0
+    cfg['thesis']['static_obstacle_shape_probabilities'] = {
+        'box': 1.0, 'cylinder': 0.0, 'sphere': 0.0, 'capsule': 0.0,
+        'ellipsoid': 0.0, 'polyhedron_octahedron': 0.0,
+        'polyhedron_prism': 0.0, 'polyhedron_beveled': 0.0,
+    }
     # The dynamic test exercises moving current OBBs, not an external LSTM artifact.
     cfg['thesis']['dynamic_prediction']['enabled'] = False
     envs = []

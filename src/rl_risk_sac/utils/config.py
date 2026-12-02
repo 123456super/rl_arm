@@ -9,7 +9,9 @@ import numpy as np
 import yaml
 
 from rl_risk_sac.utils.runtime_config import RuntimeConfig
-from rl_risk_sac.utils.hard_scene_sampling import validate_hard_scene_rehearsal
+from rl_risk_sac.utils.obstacle_counts import hybrid_static_count_distribution, dynamic_obstacle_count, dynamic_active_count
+from rl_risk_sac.envs.scene_prefetch import validate_scene_prefetch
+from rl_risk_sac.simulation.obstacle_primitives import shape_probabilities, box_rehearsal_probability
 
 
 def load_config(path: str | Path) -> dict[str, Any]:
@@ -64,6 +66,24 @@ def validate_config(config: dict[str, Any]) -> None:
     unknown = set(config) - allowed
     if unknown:
         raise KeyError(f"obsolete or unknown top-level config sections: {sorted(unknown)}")
+    simulation = config.get("thesis", {})
+    shape_probabilities(simulation.get("static_obstacle_shape_probabilities"))
+    if simulation.get('dynamic_endpoint_clearance_scope', 'full_path') not in {'full_path', 'current'}:
+        raise ValueError('dynamic_endpoint_clearance_scope must be full_path or current')
+    box_rehearsal_probability(simulation)
+    if simulation.get("simulation_backend", "mujoco") != "mujoco":
+        raise ValueError("thesis.simulation_backend must be mujoco")
+    settings = simulation.get("mujoco", {})
+    unexpected = set(settings) - {"velocity_gain", "position_gain", "gravity_compensation", "solver_iterations"}
+    if unexpected:
+        raise ValueError(f"unknown MuJoCo settings: {sorted(unexpected)}")
+    for key in ("velocity_gain", "position_gain", "solver_iterations"):
+        if key in settings:
+            _positive(settings[key], f"thesis.mujoco.{key}")
+    if "solver_iterations" in settings and int(settings["solver_iterations"]) != settings["solver_iterations"]:
+        raise ValueError("thesis.mujoco.solver_iterations must be an integer")
+    if "gravity_compensation" in settings and not isinstance(settings["gravity_compensation"], bool):
+        raise ValueError("thesis.mujoco.gravity_compensation must be a boolean")
     _require(
         config,
         ("seed",), ("device",), ("device_selection",), ("robot",),
@@ -210,7 +230,7 @@ def validate_config(config: dict[str, Any]) -> None:
         "thesis.reward.reference_goal_reward_scale",
     )
     proximity_mode = str(reward.get("reference_proximity_mode", "legacy_base_gated"))
-    if proximity_mode not in {"legacy_base_gated", "dual_zone_envelope", "clearance_margin_envelope"}:
+    if proximity_mode not in {"legacy_base_gated", "clearance_margin_envelope"}:
         raise ValueError("unknown reference proximity mode")
     margin_only = reward.get("reference_clearance_margin_only", False)
     if not isinstance(margin_only, bool):
@@ -224,7 +244,7 @@ def validate_config(config: dict[str, Any]) -> None:
         proximity_mode != "clearance_margin_envelope" or thesis["simple_reaching_mode"]
     ):
         raise ValueError("process envelope penalty requires a non-S0 clearance-margin environment")
-    if proximity_mode in {"dual_zone_envelope", "clearance_margin_envelope"}:
+    if proximity_mode == "clearance_margin_envelope":
         warning_distance = _positive(
             reward["reference_obstacle_threshold_m"],
             "thesis.reward.reference_obstacle_threshold_m",
@@ -237,9 +257,7 @@ def validate_config(config: dict[str, Any]) -> None:
             raise ValueError("dual-zone distances must satisfy 0 < guard < warning")
         power = _positive(reward["reference_obstacle_clearance_power"],
                           "thesis.reward.reference_obstacle_clearance_power")
-        if proximity_mode == "dual_zone_envelope" and power != 2.0:
-            raise ValueError("dual-zone proximity requires clearance power 2")
-        if proximity_mode == "clearance_margin_envelope" and power <= 1.0:
+        if power <= 1.0:
             raise ValueError("clearance-margin proximity requires power greater than one")
         for key in ("reference_obstacle_clearance_weight", "reference_clearance_guard_weight"):
             _positive(reward[key], f"thesis.reward.{key}", allow_zero=True)
@@ -432,17 +450,24 @@ def validate_config(config: dict[str, Any]) -> None:
     )
     obstacle_set = thesis["observation"]["obstacle_set"]
     feature_mode = str(obstacle_set.get("feature_mode", "clearance_direction"))
-    if feature_mode not in {"clearance_direction", "route_geometry"}:
+    if feature_mode != "clearance_direction":
         raise ValueError(
             "thesis.observation.obstacle_set.feature_mode must be "
-            "clearance_direction or route_geometry"
-        )
-    for field in ("route_size_scale_m", "route_position_scale_m"):
-        _positive(
-            obstacle_set.get(field, 0.25 if field == "route_size_scale_m" else 0.75),
-            f"thesis.observation.obstacle_set.{field}",
+            "clearance_direction"
         )
     hybrid_static_count = int(thesis["hybrid_static_obstacle_count"])
+    hybrid_static_count_distribution(thesis)
+    dynamic_obstacle_count(thesis)
+    dynamic_active_count(thesis)
+    paired_motion = thesis.get("dynamic_composition_pairing", False)
+    if not isinstance(paired_motion, bool):
+        raise ValueError("dynamic_composition_pairing must be boolean")
+    if paired_motion and thesis.get("dynamic_obstacle_spacing") != "synchronized":
+        raise ValueError("dynamic_composition_pairing requires synchronized spacing")
+    if thesis.get("dynamic_obstacle_spacing", "legacy") not in {"legacy", "synchronized"}:
+        raise ValueError("dynamic_obstacle_spacing must be legacy or synchronized")
+    if not isinstance(thesis["dynamic_motion"].get("randomize_size", False), bool):
+        raise ValueError("dynamic_motion.randomize_size must be boolean")
     if hybrid_static_count < 1 or hybrid_static_count + 1 > max_obstacles:
         raise ValueError(
             "thesis.hybrid_static_obstacle_count must leave room for one "
@@ -460,7 +485,7 @@ def validate_config(config: dict[str, Any]) -> None:
         raise ValueError("ppo.hidden_dims must contain two positive widths")
 
     train = config["train"]
-    validate_hard_scene_rehearsal(config)
+    validate_scene_prefetch(config)
     if int(train.get("scene_reset_max_attempts", 16)) < 1:
         raise ValueError("train.scene_reset_max_attempts must be positive")
     for name in ("num_envs", "rollout_length", "save_interval", "update_log_interval"):
@@ -477,14 +502,16 @@ def validate_config(config: dict[str, Any]) -> None:
             ("thesis", "dynamic_prediction", "history_sample_hz"),
             ("thesis", "dynamic_prediction", "history_length"),
             ("thesis", "dynamic_prediction", "horizon_fractions"),
-            ("thesis", "dynamic_prediction", "training"),
         )
         if dynamic["mode"] != "lstm":
             raise ValueError("only LSTM dynamic prediction is supported")
         _positive(dynamic["history_sample_hz"], "dynamic history frequency")
         if int(dynamic["history_length"]) < 2:
             raise ValueError("dynamic history length must be at least two")
-        training = dynamic["training"]
+        # Frozen inference needs no training recipe. Validate one only when supplied.
+        training = dynamic.get("training")
+        if training is None:
+            return
         for name in ("train_samples", "validation_samples", "test_samples", "epochs", "batch_size", "hidden_size", "num_layers"):
             if int(training[name]) < 1:
                 raise ValueError(f"dynamic_prediction.training.{name} must be positive")

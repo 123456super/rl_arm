@@ -14,7 +14,7 @@ from rl_risk_sac.tasks.reference_reaching import REFERENCE_PPO_OBSERVATION_DIM
 from rl_risk_sac.tasks.s0_reaching import S0_OBSERVATION_DIM
 from rl_risk_sac.utils.config import load_config, validate_config
 
-CONFIG = Path(__file__).resolve().parents[1] / 'configs/experiments/paper_s1_single_obb_smooth_10deg_delta3_horizon120_2m.yaml'
+CONFIG = Path(__file__).resolve().parents[1] / 'configs/experiments/paper_s1_shape_count_mix_resume10m.yaml'
 
 
 def config():
@@ -31,7 +31,7 @@ def test_current_config_has_58d_residual_74d_critic_and_unchanged_base():
     agent = ThesisPPOAgent(REFERENCE_PPO_OBSERVATION_DIM, 6, cfg)
     assert agent.residual_actor[0].in_features == 58
     assert agent.value[0].in_features == 74
-    assert agent.actor[0].in_features == 34
+    assert agent.actor[0].in_features == 29
     assert agent.obs_dim == REFERENCE_PPO_OBSERVATION_DIM + 8
     assert agent.state_dict()['base_clearance_prediction_dim'] == 8
     assert 'gradient' not in agent.policy_contract

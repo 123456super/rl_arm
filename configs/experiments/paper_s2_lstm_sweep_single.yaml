@@ -1,0 +1,36 @@
+# S2 zero-shot probe: retain the exact 30M S1 controller/network/reward contract.
+includes:
+  - paper_s1_shape_count_mix_resume10m.yaml
+
+thesis:
+  stage: s2
+  simple_reaching_mode: false
+  blocking_obstacle_mode: true
+  static_obstacle_shape_probabilities:
+    box: 1.0
+    cylinder: 0.0
+    sphere: 0.0
+    capsule: 0.0
+    ellipsoid: 0.0
+    polyhedron_octahedron: 0.0
+    polyhedron_prism: 0.0
+    polyhedron_beveled: 0.0
+  static_obstacle_box_episode_probability: 0.0
+  dynamic_prediction:
+    enabled: true
+    mode: lstm
+    checkpoint: outputs/base_models/s2_obstacle_lstm_frozen_v1/obstacle_lstm_frozen.pt
+    device: cpu
+    margin_m: 0.005
+    history_sample_hz: 30.0
+    history_length: 10
+    horizon_fractions: [0.3333333333333333, 0.6666666666666666, 1.0]
+  scene_mixture:
+    s2:
+      static: 0.0
+      dynamic: 1.0
+      hybrid: 0.0
+train:
+  scene_prefetch:
+    enabled: false
+

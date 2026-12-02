@@ -9,7 +9,7 @@ import xml.etree.ElementTree as ET
 from pathlib import Path
 
 import numpy as np
-import pybullet as p
+from rl_risk_sac.simulation import mujoco_backend as p
 
 from rl_risk_sac.envs.thesis_homotopy_env_reduced_observation import ThesisHomotopyEnv
 from rl_risk_sac.utils.config import load_config

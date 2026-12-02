@@ -21,13 +21,14 @@ import torch
 
 from rl_risk_sac.algorithms.thesis_ppo import PPONumericalError, ThesisPPOAgent
 from rl_risk_sac.envs.parallel_thesis_env import ParallelThesisEnvPool
+from rl_risk_sac.envs.scene_prefetch import PrefetchedSceneValidator, validate_scene_prefetch
+from rl_risk_sac.simulation.obstacle_primitives import OBSTACLE_KINDS
 from rl_risk_sac.tasks.reference_reaching import (
     composition_saturation_penalty,
     residual_action_penalty,
 )
 from rl_risk_sac.utils.config import load_config
-from rl_risk_sac.utils.frozen_base import add_frozen_base_arguments, apply_frozen_base
-from rl_risk_sac.utils.hard_scene_sampling import HardSceneRehearsal
+from rl_risk_sac.simulation import simulation_metadata, warn_checkpoint_engine
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -133,6 +134,10 @@ def episode_stats(info):
         "dynamic_obstacle_count": int(info.get("dynamic_obstacle_count", 0)),
         "static_obstacle_count": int(info.get("static_obstacle_count", 0)),
         "obstacle_layout": str(info.get("obstacle_layout", "none")),
+        "obstacle_shapes": "|".join(info.get("obstacle_shapes", ())),
+        "shape_sampling_mode": str(info.get("shape_sampling_mode", "configured_shapes")),
+        **{f"{kind}_obstacle_count": sum(item == kind for item in info.get("obstacle_shapes", ()))
+           for kind in OBSTACLE_KINDS},
         "grounded_obstacle_count": int(info.get("grounded_obstacle_count", 0)),
         "suspended_obstacle_count": int(info.get("suspended_obstacle_count", 0)),
         "path_relevant_obstacle_count": int(
@@ -191,6 +196,8 @@ def episode_csv_fields() -> tuple[str, ...]:
     return (
         "episode", "step", "run_step", "scene", "sampling_source", "scene_seed", "obstacle_count",
         "dynamic_obstacle_count", "static_obstacle_count", "obstacle_layout",
+        "obstacle_shapes", "shape_sampling_mode",
+        *(f"{kind}_obstacle_count" for kind in OBSTACLE_KINDS),
         "grounded_obstacle_count", "suspended_obstacle_count",
         "path_relevant_obstacle_count", "primary_obstacle_route_shape",
         "selected_avoidance_route", "return", "length", "success", "collision",
@@ -248,7 +255,7 @@ def make_contract(stage: str, scene: str, config: dict) -> dict:
 class BasePathSceneValidator:
     """Reject nominally path-blocking scenes that do not challenge Base.
 
-    Scene construction remains inside the isolated PyBullet workers. For each
+    Scene construction remains inside the isolated MuJoCo workers. For each
     generated path-relevant scene, the trainer executes the frozen Base alone
     until it either contacts the obstacle, crosses the configured external
     clearance margin, reaches the target, or exhausts the horizon. Accepted
@@ -256,7 +263,7 @@ class BasePathSceneValidator:
     Validation transitions never enter the rollout or the training step count.
     """
 
-    def __init__(self, pool, agent, config: dict) -> None:
+    def __init__(self, pool, agent, config: dict, *, rng=None, cancel_event=None) -> None:
         settings = config["thesis"].get("path_scene_base_validation", {})
         self.enabled = bool(settings.get("enabled", False))
         self.safety_margin_m = float(settings.get("safety_margin_m", 0.01))
@@ -271,29 +278,41 @@ class BasePathSceneValidator:
             raise ValueError("Base scene-validation max_attempts must be positive")
         self.pool = pool
         self.agent = agent
+        # The synchronous path retains the historical global RNG exactly.
+        # A background sampler owns an isolated, checkpointed stream instead.
+        self.rng = np.random if rng is None else rng
+        self.cancel_event = cancel_event
+        self.accepted_reset_requests = {}
         self.candidates = 0
         self.accepted_collision = 0
         self.accepted_clearance = 0
         self.rejected = 0
         self.sampling_retries = 0
+        self.generation_seconds = self.validation_seconds = 0.0
+        self.inference_seconds = self.replay_seconds = 0.0
 
     def reset_many(self, requests: dict[int, dict]) -> dict:
+        self.accepted_reset_requests = {}
         pending = {index: dict(contract) for index, contract in requests.items()}
         attempts = {index: 0 for index in requests}
         sampling_attempts = {index: 0 for index in requests}
         required_path: set[int] = set()
         accepted: dict[int, tuple[np.ndarray, dict]] = {}
         while pending:
+            if self.cancel_event is not None and self.cancel_event.is_set():
+                raise InterruptedError('scene validation cancelled')
             candidate_seeds = {
-                index: int(np.random.randint(0, 2**31 - 1))
+                index: int(self.rng.randint(0, 2**31 - 1))
                 for index in pending
             } if self.enabled else None
+            reset_started = time.perf_counter()
             if hasattr(self.pool, "try_reset_many"):
                 reset_results = self.pool.try_reset_many(pending, seeds=candidate_seeds)
             else:  # Minimal test adapters without worker sampling failures.
                 values = (self.pool.reset_many(pending) if candidate_seeds is None
                           else self.pool.reset_many(pending, seeds=candidate_seeds))
                 reset_results = {i: (True, obs, info, "") for i, (obs, info) in values.items()}
+            self.generation_seconds += time.perf_counter() - reset_started
             candidate_reset = {}
             sampling_failed: set[int] = set()
             for index, (ok, observation, info, error) in reset_results.items():
@@ -321,6 +340,7 @@ class BasePathSceneValidator:
             for index, (observation, info) in candidate_reset.items():
                 if not self.enabled:
                     accepted[index] = (observation, info)
+                    self.accepted_reset_requests[index] = (dict(pending[index]), None)
                     continue
                 # Save the exact original contract for deterministic replay.
                 # A forced spec skips layout RNG draws, so it must be used
@@ -335,6 +355,7 @@ class BasePathSceneValidator:
                         layout_retries.add(index)
                     else:
                         accepted[index] = (observation, info)
+                        self.accepted_reset_requests[index] = (replay_contract, candidate_seeds[index])
                     continue
                 required_path.add(index)
                 self.candidates += 1
@@ -347,20 +368,26 @@ class BasePathSceneValidator:
             if active:
                 self.pool.set_mesh_clearance_diagnostics(active, True)
             for _ in range(self.horizon):
+                if self.cancel_event is not None and self.cancel_event.is_set():
+                    raise InterruptedError('scene validation cancelled')
                 if not active:
                     break
                 indices = tuple(active)
                 observations = np.stack(
                     [active[index] for index in indices]
                 ).astype(np.float32)
+                inference_started = time.perf_counter()
                 actions = self.agent.predict_base_actions(observations)
+                self.inference_seconds += time.perf_counter() - inference_started
                 validation_step = getattr(
                     self.pool, "step_base_validation_many", self.pool.step_many,
                 )
+                validation_started = time.perf_counter()
                 results = validation_step({
                     index: actions[offset]
                     for offset, index in enumerate(indices)
                 })
+                self.validation_seconds += time.perf_counter() - validation_started
                 for index, (
                     next_observation, _reward, _cost,
                     terminated, truncated, info,
@@ -389,11 +416,17 @@ class BasePathSceneValidator:
                 # instead of sampling the same accepted scene a second time.
                 # Dynamic scenes and minimal adapters retain exact-seed reset.
                 replay_reset = getattr(self.pool, "replay_reset_many", self.pool.reset_many)
+                replay_started = time.perf_counter()
                 exact_resets = replay_reset(
                     {index: path_requests[index] for index in accepted_indices},
                     seeds={index: path_seeds[index] for index in accepted_indices},
                 )
+                self.replay_seconds += time.perf_counter() - replay_started
                 accepted.update(exact_resets)
+                self.accepted_reset_requests.update({
+                    index: (path_requests[index], path_seeds[index])
+                    for index in accepted_indices
+                })
                 self.accepted_collision += sum(
                     reason == "collision" for reason in accepted_path.values()
                 )
@@ -424,6 +457,10 @@ class BasePathSceneValidator:
             "base_validation_accepted_clearance": self.accepted_clearance,
             "base_validation_rejected": self.rejected,
             "scene_sampling_reset_retries": self.sampling_retries,
+            "scene_generation_seconds": self.generation_seconds,
+            "base_validation_step_seconds": self.validation_seconds,
+            "base_validation_inference_seconds": self.inference_seconds,
+            "base_validation_replay_seconds": self.replay_seconds,
             "base_validation_acceptance_rate": (
                 (self.accepted_collision + self.accepted_clearance)
                 / max(1, self.candidates)
@@ -436,7 +473,6 @@ def main() -> None:
     parser.add_argument("--config", default="configs/experiments/paper_full.yaml")
     parser.add_argument("--stage", choices=("s0", "s1", "s2"))
     parser.add_argument("--steps", type=int)
-    add_frozen_base_arguments(parser, include_checkpoint=False)
     parser.add_argument("--num-envs", type=int, default=None)
     # Controlled PPO collects 4096 transitions per update. With the default
     # sixteen parallel environments this is 256 decisions per environment.
@@ -446,21 +482,19 @@ def main() -> None:
     parser.add_argument("--seed", type=int)
     parser.add_argument("--resume")
     parser.add_argument(
-        "--initialize-from-stage-checkpoint",
-        "--initialize-from-s0",
-        dest="initialize_from_stage_checkpoint",
+        "--reset-scene-prefetch", action="store_true",
         help=(
-            "Transfer compatible model weights into a fresh training run; "
-            "do not restore clocks or optimizers. --initialize-from-s0 is a "
-            "backward-compatible alias."
+            "When resuming with a new scene distribution, discard saved "
+            "prefetched scenes and rolling episode statistics; retain model, "
+            "optimizers and random states."
         ),
     )
     parser.add_argument(
-        "--base-actor-checkpoint",
+        "--initialize-from-stage-checkpoint",
+        dest="initialize_from_stage_checkpoint",
         help=(
-            "Load only the frozen Base Actor from an S0 checkpoint. Without "
-            "--initialize-from-stage-checkpoint, Residual, obstacle encoders, "
-            "value function, exploration state, and optimizers start fresh."
+            "Transfer compatible model weights into a fresh training run; "
+            "do not restore clocks or optimizers."
         ),
     )
     parser.add_argument(
@@ -471,10 +505,6 @@ def main() -> None:
     parser.add_argument("--actor-lr-min", type=float)
     parser.add_argument("--critic-lr", type=float)
     parser.add_argument("--epochs", type=int)
-    parser.add_argument(
-        "--initial-global-step", type=int, default=None,
-        help="Override historical transitions when resuming a legacy checkpoint.",
-    )
     parser.add_argument("--device", help="Override configured device, e.g. cpu or cuda:0")
     parser.add_argument("--log-interval", type=int)
     args = parser.parse_args()
@@ -488,6 +518,8 @@ def main() -> None:
         parser.error(
             "--resume and --initialize-from-stage-checkpoint are mutually exclusive"
         )
+    if args.reset_scene_prefetch and not args.resume:
+        parser.error("--reset-scene-prefetch requires --resume")
     if args.initial_action_std is not None and args.initial_action_std <= 0.0:
         parser.error("--initial-action-std must be positive")
     if args.actor_lr is not None and args.actor_lr <= 0.0:
@@ -501,8 +533,6 @@ def main() -> None:
 
     config = load_config(ROOT / args.config)
     args.stage = str(config["thesis"]["stage"]) if args.stage is None else args.stage
-    if args.base_actor_checkpoint and args.stage == "s0":
-        parser.error("--base-actor-checkpoint is only valid for S1/S2 training")
     args.steps = int(config["train"]["total_steps"]) if args.steps is None else args.steps
     args.seed = int(config["seed"]) if args.seed is None else args.seed
     args.output_dir = str(config["train"]["output_dir"]) if args.output_dir is None else args.output_dir
@@ -529,6 +559,7 @@ def main() -> None:
     # space spheres often require no avoidance and teach no useful residual.
     config["thesis"]["blocking_obstacle_mode"] = args.stage in {"s1", "s2"}
     config["thesis"]["stage"] = args.stage
+    validate_scene_prefetch(config)
     random.seed(args.seed); np.random.seed(args.seed); torch.manual_seed(args.seed)
     run_name = args.run_name or f"{datetime.now():%Y%m%d_%H%M%S}_{args.stage}_ppo_seed{args.seed}"
     output = ROOT / args.output_dir / run_name
@@ -542,23 +573,29 @@ def main() -> None:
     initial_global_step = 0
     if args.resume:
         resume_payload = torch.load(args.resume, map_location=agent.device, weights_only=False)
+        warn_checkpoint_engine(resume_payload)
+        if args.reset_scene_prefetch:
+            resume_payload.pop("scene_prefetch", None)
+            resume_payload["recent_episodes"] = []
+            print(
+                "Discarding saved scene prefetch and rolling episode statistics; "
+                "new scenes use the current configuration. Model, optimizers "
+                "and random states are retained.", flush=True,
+            )
         agent.load_state_dict(resume_payload["agent"] if "agent" in resume_payload else resume_payload)
         apply_resume_learning_rate_overrides(
             agent, actor_lr=args.actor_lr, critic_lr=args.critic_lr
         )
         resumed_actor_lr, resumed_critic_lr = agent.configure_continuation_schedule()
-        if args.initial_global_step is not None:
-            initial_global_step = args.initial_global_step
-        elif isinstance(resume_payload, dict):
+        if isinstance(resume_payload, dict):
             initial_global_step = int(resume_payload.get("global_step", resume_payload.get("step", 0)))
-    elif args.initial_global_step not in (None, 0):
-        parser.error("--initial-global-step requires --resume")
     if args.initialize_from_stage_checkpoint:
         initialization_payload = torch.load(
             args.initialize_from_stage_checkpoint,
             map_location=agent.device,
             weights_only=False,
         )
+        warn_checkpoint_engine(initialization_payload)
         initialization_state = (
             initialization_payload["agent"]
             if "agent" in initialization_payload else initialization_payload
@@ -566,8 +603,6 @@ def main() -> None:
         agent.initialize_from_stage_checkpoint(
             initialization_state, action_std=args.initial_action_std
         )
-    active_base = apply_frozen_base(agent, checkpoint=args.base_actor_checkpoint,
-                                   use_checkpoint_base=args.use_checkpoint_base)
     if initial_global_step < 0:
         parser.error("initial global step must be non-negative")
     global_target_steps = initial_global_step + args.steps
@@ -578,8 +613,6 @@ def main() -> None:
         num_envs=args.num_envs,
         rollout_length=args.rollout_length,
         initialization_checkpoint=args.initialize_from_stage_checkpoint,
-        base_actor_checkpoint=args.base_actor_checkpoint,
-        active_base=active_base,
     )
     output.mkdir(parents=True, exist_ok=False)
     (output / "checkpoints").mkdir()
@@ -659,9 +692,8 @@ def main() -> None:
             "route_vertical_deviation_max_m", "selected_avoidance_route",
         ),
     )
-    scene_validator = HardSceneRehearsal(
-        pool, BasePathSceneValidator(pool, agent, config), config
-    )
+    prefetch = None
+    scene_validator = BasePathSceneValidator(pool, agent, config)
     if resume_payload is not None and "random_state" in resume_payload:
         restore_random_state(resume_payload["random_state"], pool)
     elif resume_payload is not None:
@@ -680,13 +712,12 @@ def main() -> None:
     if resume_payload:
         previous_reward = resume_payload.get("config", {}).get("thesis", {}).get("reward", {})
         current_reward = config["thesis"]["reward"]
-        previous_sampling = resume_payload.get("config", {}).get("train", {}).get("hard_scene_rehearsal", {})
-        current_sampling = config["train"].get("hard_scene_rehearsal", {})
-        if previous_reward == current_reward and previous_sampling == current_sampling:
+        previous_engine = resume_payload.get("config", {}).get("thesis", {}).get("simulation_backend", "pybullet")
+        if previous_reward == current_reward and previous_engine == "mujoco":
             recent.extend(resume_payload.get("recent_episodes", []))
         else:
             print(
-                "Reward or sampling settings changed; clearing old rolling episode statistics "
+                "Reward or physics backend changed; clearing old rolling episode statistics "
                 "so return100 contains only the current experiment.", flush=True,
             )
     episodes_csv = (output / "episodes.csv").open("w", newline="", encoding="utf-8")
@@ -712,6 +743,7 @@ def main() -> None:
           f"{agent._continuation_actor_lr_start if agent.continuation_schedule_active else None},"
           f"{agent._continuation_critic_lr_start if agent.continuation_schedule_active else None})", flush=True)
     motion = config["thesis"]["joint_motion_controller"]
+    print(f"Simulation={simulation_metadata(config)}", flush=True)
     print(f"Controller enabled={motion['enabled']} "
           f"frequency_hz={motion['real_control_frequency_hz']} "
           f"position_gain={motion['position_gain_s_inv']} "
@@ -721,19 +753,34 @@ def main() -> None:
 
     def save_checkpoint():
         agent.validate_training_state()
+        prefetch_state = None if prefetch is None else prefetch.state_dict()
         global_step = initial_global_step + completed_steps
         path = output / "checkpoints" / f"step_{global_step:07d}.pt"
         temporary = path.with_suffix(".tmp")
         torch.save({"agent": agent.state_dict(), "step": global_step,
+                    "simulation": simulation_metadata(config),
                     "global_step": global_step, "run_step": completed_steps,
                     "stage": args.stage, "config": config, "update": update,
                     "episodes": episodes, "recent_episodes": list(recent),
-                    "random_state": capture_random_state(pool)}, temporary)
+                    "random_state": capture_random_state(pool),
+                    "scene_prefetch": prefetch_state}, temporary)
         temporary.replace(path)
 
     last_checkpoint_step = initial_global_step
 
     try:
+        if config['train'].get('scene_prefetch', {}).get('enabled', False):
+            if resume_payload is not None and (resume_payload.get('scene_prefetch') or {}).get('format') == 2:
+                print('Migrating scene prefetch format 2: retaining saved FIFO scenes; '
+                      'future scenes use independent ordered tasks.', flush=True)
+            prefetch = PrefetchedSceneValidator(
+                pool, agent, config, BasePathSceneValidator,
+                state=None if resume_payload is None else resume_payload.get('scene_prefetch'),
+            )
+            scene_validator = prefetch
+            print(f"Scene prefetch workers={prefetch.workers} capacity={prefetch.capacity} "
+                  f"cpu_ids={prefetch.settings['cpu_ids']} isolated_rng=True "
+                  f"scheduler=independent_ordered format={prefetch.FORMAT}", flush=True)
         reset = scene_validator.reset_many({
             i: make_contract(args.stage, scenes[i], config)
             for i in range(args.num_envs)
@@ -1134,8 +1181,14 @@ def main() -> None:
             if not failed:
                 save_checkpoint()
         finally:
-            episodes_csv.close(); updates_file.close(); pool.close()
+            episodes_csv.close(); updates_file.close()
+            try:
+                if prefetch is not None:
+                    prefetch.close()
+            finally:
+                pool.close()
     (output / "summary.json").write_text(json.dumps({"algorithm": "PPO", "stage": args.stage,
+        "simulation": simulation_metadata(config),
         "steps": initial_global_step + completed_steps, "global_step": initial_global_step + completed_steps,
         "run_steps": completed_steps, "episodes": episodes,
         "mean_return_last100": float(np.mean([r["return"] for r in recent])) if recent else None}, indent=2), encoding="utf-8")

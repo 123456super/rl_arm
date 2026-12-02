@@ -7,7 +7,7 @@ import unittest
 from unittest.mock import patch
 
 import numpy as np
-import pybullet as p
+from rl_risk_sac.simulation import mujoco_backend as p
 import torch
 
 from rl_risk_sac.algorithms.networks import ObstacleSetEncoder
@@ -70,20 +70,19 @@ class ReferenceS0Tests(unittest.TestCase):
             atol=1.0e-7,
         )
         np.testing.assert_allclose(
-            observation[22:25], info["position_error_vector"], atol=1.0e-7
+            observation[16:19], info["position_error_vector"], atol=1.0e-7
         )
         np.testing.assert_allclose(
-            observation[25:28], info["orientation_error_vector"], atol=1.0e-7
+            observation[19:22], info["orientation_error_vector"], atol=1.0e-7
         )
         np.testing.assert_allclose(
-            np.linalg.norm(observation[22:25]), info["goal_error_norm"], atol=1.0e-7
+            np.linalg.norm(observation[16:19]), info["goal_error_norm"], atol=1.0e-7
         )
         np.testing.assert_allclose(
-            np.linalg.norm(observation[25:28]), info["orientation_error_norm"], atol=1.0e-7
+            np.linalg.norm(observation[19:22]), info["orientation_error_norm"], atol=1.0e-7
         )
-        plane = observation[28:]
-        self.assertEqual(plane.shape, (11,))
-        np.testing.assert_allclose(plane[8:], [0.0, 0.0, -1.0])
+        plane = observation[22:]
+        self.assertEqual(plane.shape, (7,))
 
     def test_action_is_a_joint_angle_increment(self):
         self.env.reset(seed=11001)
@@ -98,18 +97,17 @@ class ReferenceS0Tests(unittest.TestCase):
         )
         np.testing.assert_allclose(info["policy_joint_delta"], delta, atol=1.0e-7)
         np.testing.assert_allclose(info["target_joint_positions"], expected, atol=1.0e-7)
-        # The restored reference-PPO route intentionally uses Bullet
-        # POSITION_CONTROL and therefore does not apply the bounded CB31
-        # bounded velocity controller.
-        self.assertFalse(self.env.bounded_joint_motion_enabled)
-        self.assertEqual(info["executed_substeps"], 100)
-        np.testing.assert_array_equal(info["commanded_joint_velocity"], 0.0)
-        self.assertEqual(info["joint_velocity_limiter_fraction"], 0.0)
+        self.assertTrue(self.env.bounded_joint_motion_enabled)
+        self.assertEqual(info["executed_substeps"], 96)
+        self.assertTrue(np.any(np.abs(info["commanded_joint_velocity"]) > 0.0))
+        self.assertEqual(info["joint_velocity_limiter_fraction"], 1.0)
         self.assertEqual(info["joint_acceleration_limiter_fraction"], 0.0)
         self.assertEqual(info["tcp_velocity_limiter_fraction"], 0.0)
+        # A finite-gain MuJoCo PD servo can overshoot very slightly; it is
+        # not the old Bullet per-step position interpolation coefficient.
         self.assertLess(
             float(np.max(np.abs(info["commanded_joint_delta"]))),
-            float(np.max(np.abs(delta))),
+            float(np.max(np.abs(delta))) + 1.0e-3,
         )
 
     def test_cb31_joint_ranges_are_plus_minus_360_degrees(self):
@@ -270,7 +268,7 @@ class ReferenceS0Tests(unittest.TestCase):
     def test_horizontal_tool_s0_config_is_consolidated(self):
         config = load_config(
             ROOT / "configs/experiments/"
-            "paper_s0_cb31_10deg_horizon120_delta3_horizontal_tool_smooth5m.yaml"
+            "paper_full.yaml"
         )
         thesis = config["thesis"]
         controller = thesis["joint_motion_controller"]
@@ -279,7 +277,7 @@ class ReferenceS0Tests(unittest.TestCase):
         self.assertEqual(thesis["stage"], "s0")
         self.assertTrue(thesis["simple_reaching_mode"])
         self.assertFalse(thesis["blocking_obstacle_mode"])
-        self.assertEqual(thesis["horizon"], 400)
+        self.assertEqual(thesis["horizon"], 100)
         self.assertAlmostEqual(thesis["control_dt"], 0.4)
         self.assertAlmostEqual(thesis["joint_delta_limit_rad"], np.deg2rad(3.0))
         np.testing.assert_allclose(
@@ -288,7 +286,7 @@ class ReferenceS0Tests(unittest.TestCase):
         )
         self.assertTrue(controller["enabled"])
         self.assertEqual(controller["real_control_frequency_hz"], 125.0)
-        self.assertEqual(controller["position_gain_s_inv"], 1.0)
+        self.assertEqual(controller["position_gain_s_inv"], 3.0)
         np.testing.assert_allclose(
             controller["joint_velocity_limits_rad_s"],
             np.full(6, np.deg2rad(10.0)),
@@ -302,13 +300,13 @@ class ReferenceS0Tests(unittest.TestCase):
         self.assertAlmostEqual(smoothing["quintic_blend_duration_s"], 0.4)
         self.assertEqual(config["train"]["num_envs"], 16)
         self.assertEqual(config["train"]["rollout_length"], 256)
-        self.assertEqual(config["train"]["total_steps"], 5_000_000)
+        self.assertEqual(config["train"]["total_steps"], 11_000_000)
         self.assertAlmostEqual(config["ppo"]["action_std_init"], 0.06)
 
     def test_base_clearance_prediction_uses_reachable_cb31_position(self):
         config = load_config(
             ROOT / "configs/experiments/"
-            "paper_s1_single_obb_smooth_10deg_delta3_horizon120_2m.yaml"
+            "paper_s1_shape_count_mix_resume10m.yaml"
         )
         config["device"] = "cpu"
         config["device_selection"]["print_summary"] = False
@@ -336,16 +334,19 @@ class ReferenceS0Tests(unittest.TestCase):
                 float(np.max(np.abs(predicted - q))),
                 np.deg2rad(10.0) * env.control_dt + 1.0e-8,
             )
-            # The public feature query must preserve both Bullet state and
+            # The public feature query must preserve both simulation state and
             # the live controller's acceleration history.
             controller_velocity = env.motion_controller.previous_velocity.copy()
             with patch.object(
-                env, "_plane_link_clearances", wraps=env._plane_link_clearances
-            ) as plane_clearances:
+                p, "nativeEnvelopeDistances", wraps=p.nativeEnvelopeDistances
+            ) as future_clearances:
                 env.base_clearance_changes(action)
             # Observation-time current clearances are cached; the reachable
-            # future still measures the plane with the same exclusions.
-            self.assertEqual(plane_clearances.call_count, 1)
+            # future queries native sites at the reachable, not requested pose.
+            self.assertEqual(future_clearances.call_count, 1)
+            np.testing.assert_array_equal(
+                future_clearances.call_args.kwargs["jointPositions"], predicted
+            )
             q_after, _ = env.robot.joint_state_exact()
             np.testing.assert_allclose(q_after, q, atol=1.0e-12)
             np.testing.assert_array_equal(
@@ -356,7 +357,7 @@ class ReferenceS0Tests(unittest.TestCase):
 
     def test_cb31_scheduler_updates_at_125hz_and_holds_at_240hz(self):
         config = load_config(
-            ROOT / "configs/experiments/paper_s0_cb31_10deg_horizon120_delta3_horizontal_tool_smooth5m.yaml"
+            ROOT / "configs/experiments/paper_full.yaml"
         )
         config["device"] = "cpu"
         config["device_selection"]["print_summary"] = False

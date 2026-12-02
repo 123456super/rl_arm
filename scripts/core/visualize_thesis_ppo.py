@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Replay one thesis PPO episode deterministically in the PyBullet GUI."""
+"""Replay one thesis PPO episode deterministically in the MuJoCo viewer."""
 
 from __future__ import annotations
 
@@ -12,16 +12,21 @@ from pathlib import Path
 import time
 
 import numpy as np
-import pybullet as p
+from rl_risk_sac.simulation import mujoco_backend as p
 import torch
 
 from rl_risk_sac.algorithms.thesis_ppo import ThesisPPOAgent, load_policy_for_evaluation
 from rl_risk_sac.tasks.reference_reaching import (
+    base_predicted_envelope_clearances,
+    compose_bidirectional_action,
     composition_saturation_penalty,
     residual_action_penalty,
 )
 from rl_risk_sac.utils.config import deep_update, load_config
-from rl_risk_sac.utils.frozen_base import add_frozen_base_arguments
+from rl_risk_sac.simulation.obstacle_primitives import (
+    EVALUATION_GROUPS, OBSTACLE_KINDS, apply_evaluation_shape,
+)
+from rl_risk_sac.simulation import warn_checkpoint_engine
 
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -142,9 +147,9 @@ def update_camera_from_input(
     rotate_delta_y = 0.0
     pan_delta_x = 0.0
     pan_delta_y = 0.0
-    # PyBullet mouse event layout:
-    # (event_type, x, y, button_index, button_state). Bullet normalizes the
-    # buttons to 0=left, 1=middle/wheel, 2=right.
+    # Optional synthetic events keep headless camera-input tests useful.
+    # Actual mouse orbit/pan/zoom belongs to the native MuJoCo viewer and
+    # runs independently of the Python physics/playback loop.
     for event in p.getMouseEvents(physicsClientId=client_id):
         event_type, mouse_x, mouse_y, button_index, button_state = event
         if event_type == 2 and button_index in (1, 2):
@@ -270,7 +275,8 @@ def keep_camera_interactive(
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--checkpoint", type=Path, required=True)
-    add_frozen_base_arguments(parser)
+    parser.add_argument('--allow-stage-transfer', action='store_true',
+                        help='Replay S2 using compatible S1 weights without training.')
     parser.add_argument(
         "--config", type=Path,
         help=(
@@ -292,6 +298,8 @@ def parse_args() -> argparse.Namespace:
     )
     parser.add_argument("--stage", choices=("s0", "s1", "s2"))
     parser.add_argument("--device")
+    parser.add_argument("--static-obstacle-shape", choices=EVALUATION_GROUPS,
+                        help="Native geometry; mixed retains the original four kinds; polyhedron samples three convex families. Static scenes only.")
     parser.add_argument(
         "--static-obstacle-count", type=int, choices=range(1, 9),
         help="Override the checkpoint's static-scene obstacle-count mixture.",
@@ -305,14 +313,6 @@ def parse_args() -> argparse.Namespace:
             "low_overpass",
         ),
         help="Override the checkpoint's static obstacle layout distribution.",
-    )
-    parser.add_argument(
-        "--counterfactual-variant",
-        choices=("low_wide", "tall_narrow", "offset_left", "offset_right"),
-        help=(
-            "Evaluation-only paired obstacle geometry. Reusing the same seed "
-            "across variants locks the initial state and target."
-        ),
     )
     parser.add_argument(
         "--low-overpass-top-height-m", type=float, default=0.24,
@@ -331,8 +331,10 @@ def parse_args() -> argparse.Namespace:
         help="Wall-clock playback multiplier; 1.0 shows the 60 s episode in real time.",
     )
     parser.add_argument(
-        "--residual-handoff-mode", choices=("latched25", "cutoff25"), default="latched25",
-        help="One-way Base handoff until episode end (default), or historical reversible cutoff.",
+        "--residual-handoff-mode",
+        choices=("latched25", "cutoff25", "bidirectional", "bidirectional_latched"),
+        default="latched25",
+        help="Base handoff or the evaluator's prediction-aware bidirectional composition.",
     )
     parser.add_argument(
         "--residual-cutoff-position-m", type=float, default=0.025,
@@ -348,6 +350,15 @@ def parse_args() -> argparse.Namespace:
         dest="residual_cutoff_position_m",
         help="Disable the default 25 mm residual cutoff for an ablation run.",
     )
+    parser.add_argument("--bidirectional-base-full-m", type=float, default=0.08)
+    parser.add_argument("--bidirectional-base-risk-m", type=float, default=0.03)
+    parser.add_argument("--bidirectional-base-min-weight", type=float, default=0.25)
+    parser.add_argument("--bidirectional-base-closing-full-m", type=float, default=0.005)
+    parser.add_argument("--clearance-residual-full-m", type=float, default=0.05)
+    parser.add_argument("--clearance-residual-limited-m", type=float, default=0.08)
+    parser.add_argument("--clearance-residual-base-ratio", type=float, default=0.25)
+    parser.add_argument("--clearance-residual-goal-start-m", type=float, default=0.10)
+    parser.add_argument("--clearance-residual-goal-full-m", type=float, default=0.075)
     parser.add_argument(
         "--trace-output", type=Path,
         help="Optional CSV path for the per-policy-step trace.",
@@ -388,13 +399,40 @@ def parse_args() -> argparse.Namespace:
         value = float(getattr(args, name))
         if not np.isfinite(value) or value <= 0.0:
             parser.error(f"--{name.replace('_', '-')} must be finite and positive")
+    if args.residual_handoff_mode in {"bidirectional", "bidirectional_latched"}:
+        try:
+            compose_bidirectional_action(
+                np.zeros((1, 6)), np.zeros((1, 6)),
+                np.full((1, 8), 0.2), np.full((1, 8), 0.2), np.array([0.2]),
+                residual_cutoff_position_m=(args.residual_cutoff_position_m
+                    if args.residual_handoff_mode == "bidirectional_latched" else None),
+                **bidirectional_parameters(args),
+            )
+        except ValueError as error:
+            parser.error(str(error))
     return args
+
+
+def bidirectional_parameters(args: argparse.Namespace) -> dict[str, float]:
+    """Use the same composition parameter names and defaults as evaluation."""
+    return dict(
+        base_full_m=args.bidirectional_base_full_m,
+        base_risk_m=args.bidirectional_base_risk_m,
+        base_min_weight=args.bidirectional_base_min_weight,
+        base_closing_full_m=args.bidirectional_base_closing_full_m,
+        residual_full_m=args.clearance_residual_full_m,
+        residual_limited_m=args.clearance_residual_limited_m,
+        residual_base_ratio=args.clearance_residual_base_ratio,
+        goal_start_m=args.clearance_residual_goal_start_m,
+        goal_full_m=args.clearance_residual_goal_full_m,
+    )
 
 
 def main() -> None:
     args = parse_args()
     checkpoint = args.checkpoint.resolve()
     payload = torch.load(checkpoint, map_location="cpu", weights_only=False)
+    warn_checkpoint_engine(payload)
     if not isinstance(payload, dict) or "config" not in payload or "agent" not in payload:
         raise ValueError("checkpoint must contain config and agent state")
     saved_config = payload["config"]
@@ -404,6 +442,10 @@ def main() -> None:
     stage = args.stage or checkpoint_stage
     if stage not in {"s0", "s1", "s2"}:
         raise ValueError(f"invalid checkpoint stage {stage!r}")
+    bidirectional_latched = args.residual_handoff_mode == "bidirectional_latched"
+    bidirectional = args.residual_handoff_mode in {"bidirectional", "bidirectional_latched"}
+    if bidirectional and stage == "s0":
+        raise ValueError("bidirectional mode requires an S1/S2 Residual checkpoint")
     if stage == "s0" and args.scene != "none":
         raise ValueError("S0 replay supports only --scene none")
     if args.scene in {"dynamic", "hybrid"} and stage != "s2":
@@ -412,17 +454,10 @@ def main() -> None:
     config = load_evaluation_config(
         payload, stage, args.seed, args.device, args.config
     )
-    if args.counterfactual_variant is not None:
-        if args.scene != "static" or stage != "s1":
-            raise ValueError(
-                "--counterfactual-variant requires an S1 --scene static replay"
-            )
-        if args.static_obstacle_layout is not None:
-            raise ValueError(
-                "--counterfactual-variant and --static-obstacle-layout are exclusive"
-            )
-        config["thesis"]["static_obstacle_count_probabilities"] = {1: 1.0}
-        config["thesis"]["blocking_obstacle_mode"] = True
+    if args.static_obstacle_shape is not None:
+        if args.scene != "static" or stage == "s0":
+            parser.error("--static-obstacle-shape requires an S1/S2 --scene static evaluation")
+        apply_evaluation_shape(config["thesis"], args.static_obstacle_shape)
     if args.static_obstacle_count is not None:
         if args.scene != "static":
             raise ValueError(
@@ -513,7 +548,6 @@ def main() -> None:
         env.configure_episode(
             args.scene,
             terminate_on_success=False,
-            counterfactual_variant=args.counterfactual_variant,
             **forced_goal,
         )
         observation, reset_info = env.reset(seed=args.seed)
@@ -528,7 +562,9 @@ def main() -> None:
         action_dim = int(env.action_space.shape[0])
         agent = ThesisPPOAgent(obs_dim, action_dim, config)
         load_policy_for_evaluation(agent, payload["agent"],
-            base_actor_checkpoint=args.base_actor_checkpoint, use_checkpoint_base=args.use_checkpoint_base)
+            allow_stage_transfer=args.allow_stage_transfer)
+        if bidirectional and not getattr(agent, "base_clearance_prediction_enabled", False):
+            raise ValueError("bidirectional mode requires eight Base clearance predictions")
         reward_config = config["thesis"]["reward"]
         current_position_error = float(reset_info["goal_error_norm"])
         base_handoff_latched = np.zeros(1, dtype=bool)
@@ -549,14 +585,14 @@ def main() -> None:
             f"goal_seed={args.goal_seed} "
             f"playback_speed={args.playback_speed} "
             f"residual_cutoff={args.residual_cutoff_position_m} "
-            f"handoff_mode={args.residual_handoff_mode} "
-            f"counterfactual={args.counterfactual_variant}\n"
+            f"handoff_mode={args.residual_handoff_mode}\n"
             f"obstacles={reset_info.get('obstacle_count', 0)} "
+            f"shapes={reset_info.get('obstacle_shapes', ())} "
             f"layout={reset_info.get('obstacle_layout', 'none')} "
             f"layouts={reset_info.get('obstacle_layouts', ())} "
             f"initial_position={1000.0 * current_position_error:.2f}mm "
             f"initial_orientation={float(reset_info['orientation_error_norm']):.5f}rad\n"
-            "camera: middle-drag=rotate, right-drag=pan, arrows=rotate, "
+            "MuJoCo camera: left-drag=rotate, right-drag=pan, wheel=zoom, arrows=rotate, "
             "W/S=target up/down, A/D=target left/right, Q/E=zoom, R=reset; "
             "after playback press X or Enter in the GUI to close",
             flush=True,
@@ -564,20 +600,43 @@ def main() -> None:
 
         terminated = truncated = False
         while not (terminated or truncated):
+            prepared_observations = agent.prepare_observations(observation[None, :], env)
+            position_errors = np.asarray([current_position_error], dtype=np.float32)
             actions, _logp, _values, policy = agent.act_for_deployment(
-                agent.prepare_observations(observation[None, :], env),
-                np.asarray([current_position_error], dtype=np.float32),
-                residual_cutoff_position_m=args.residual_cutoff_position_m,
+                prepared_observations,
+                position_errors,
+                residual_cutoff_position_m=(None if bidirectional else args.residual_cutoff_position_m),
                 base_handoff_latched=(base_handoff_latched
                                       if args.residual_handoff_mode == "latched25" else None),
             )
-            base_handoff_latched = policy["base_handoff_latched"].copy()
+            if bidirectional:
+                current_gaps, predicted_gaps = base_predicted_envelope_clearances(
+                    prepared_observations, max_obstacles=agent.max_obstacles,
+                    feature_dim=agent.obstacle_feature_dim,
+                    plane_clearance_enabled=(env._plane_clearance_enabled
+                        if agent.mounting_plane_in_safety_set else None),
+                )
+                actions, base_weights, authorities, updated_latch = compose_bidirectional_action(
+                    policy["base_actions"], policy["residual_actions"],
+                    current_gaps, predicted_gaps, position_errors,
+                    residual_cutoff_position_m=(args.residual_cutoff_position_m
+                        if bidirectional_latched else None),
+                    base_handoff_latched=(base_handoff_latched if bidirectional_latched else None),
+                    **bidirectional_parameters(args),
+                )
+                if bidirectional_latched:
+                    base_handoff_latched = updated_latch
+                policy["residual_authority"] = authorities
+                base_weight = float(base_weights[0])
+            else:
+                base_handoff_latched = policy["base_handoff_latched"].copy()
+                base_weight = 1.0
             executed_action = actions[0].copy()
             total_action = policy["policy_actions"][0].copy()
             residual_action = policy["residual_actions"][0].copy()
             base_action = policy["base_actions"][0].copy()
             residual_authority = float(policy["residual_authority"][0])
-            residual_disabled = residual_authority == 0.0
+            residual_disabled = residual_authority <= 1.0e-7
             (
                 next_observation,
                 environment_reward,
@@ -669,6 +728,8 @@ def main() -> None:
                 "environment_collision": int(bool(info["environment_collision"])),
                 "residual_disabled": int(residual_disabled),
                 "residual_authority": residual_authority,
+                "base_weight": base_weight,
+                "base_handoff_latched": int(base_handoff_latched[0]),
                 "base_action": vector_json(base_action),
                 "residual_action": vector_json(residual_action),
                 "policy_total_action": vector_json(total_action),
@@ -700,7 +761,7 @@ def main() -> None:
                     f"action=(base={np.mean(np.abs(base_action)):.4f},"
                     f"res={np.mean(np.abs(residual_action)):.4f},"
                     f"exec={np.mean(np.abs(executed_action)):.4f}) "
-                    f"residual_authority={residual_authority:.1f} "
+                    f"base_weight={base_weight:.3f} residual_authority={residual_authority:.3f} "
                     f"handoff={int(residual_disabled)} collision={flags}",
                     flush=True,
                 )
@@ -708,13 +769,12 @@ def main() -> None:
 
         summary = {
             "checkpoint": str(checkpoint),
-            "frozen_base": getattr(agent, 'base_checkpoint_provenance', None),
-            "use_checkpoint_base": args.use_checkpoint_base,
             "checkpoint_step": int(
                 payload.get("global_step", payload.get("step", 0))
             ),
             "stage": stage,
             "scene": args.scene,
+            "obstacle_shapes": reset_info.get("obstacle_shapes", ()),
             "seed": args.seed,
             "length": len(trace),
             "return": episode_return,
@@ -724,6 +784,7 @@ def main() -> None:
             "collision": collision_seen,
             "residual_cutoff_position_m": args.residual_cutoff_position_m,
             "residual_handoff_mode": args.residual_handoff_mode,
+            "bidirectional_parameters": bidirectional_parameters(args) if bidirectional else None,
         }
         print(json.dumps(summary, ensure_ascii=False, indent=2), flush=True)
 
@@ -746,7 +807,7 @@ def main() -> None:
         if not args.headless:
             if args.wait_on_exit:
                 print(
-                    "回放完成：视角控制仍然有效；在 PyBullet 窗口按 X 或 "
+                    "回放完成：视角控制仍然有效；在 MuJoCo 窗口按 X 或 "
                     "Enter 关闭。",
                     flush=True,
                 )

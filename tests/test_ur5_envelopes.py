@@ -4,7 +4,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 import numpy as np
-import pybullet as p
+from rl_risk_sac.simulation import mujoco_backend as p
 import pytest
 import torch
 
@@ -17,6 +17,7 @@ from rl_risk_sac.robots.ur5_envelopes import (
 from rl_risk_sac.tasks.reference_reaching import (
     OBSTACLE_FEATURE_DIM, REFERENCE_PPO_OBSERVATION_DIM,
     REFERENCE_BASE_OBSERVATION_DIM, OBSTACLE_CLEARANCE_SCALE_M,
+    PLANE_CLEARANCE_SCALE_M,
 )
 from rl_risk_sac.utils.config import load_config
 
@@ -72,7 +73,7 @@ def test_query_cache_is_bounded_and_reset_preserves_results():
         query.close()
 
 
-def test_rotated_query_matches_independent_bullet_primitives():
+def test_rotated_query_matches_independent_mujoco_primitives():
     physical = p.connect(p.DIRECT)
     query = EnvelopeDistanceQuery()
     rng = np.random.default_rng(523)
@@ -123,27 +124,6 @@ def test_static_scene_observation_prediction_and_step_share_eight_envelopes():
         env.close()
 
 
-def test_old_geometry_reuses_only_s0_actor_and_rejects_old_residual():
-    config = load_config(ROOT / "configs/experiments/paper_full.yaml")
-    config["device"] = "cpu"; config["device_selection"]["print_summary"] = False
-    source = ThesisPPOAgent(S0_OBSERVATION_DIM, 6, config)
-    old = deepcopy(source.state_dict())
-    old.update(policy_contract="old_six_link_capsules", obs_dim=114, obstacle_feature_dim=9)
-    config["thesis"]["stage"] = "s1"
-    target = ThesisPPOAgent(REFERENCE_PPO_OBSERVATION_DIM, 6, config)
-    untouched_encoder = deepcopy(target.actor_obstacle_encoder.state_dict())
-    target.initialize_from_stage_checkpoint(old, action_std=.02)
-    for name, value in source.actor.state_dict().items():
-        torch.testing.assert_close(target.actor.state_dict()[name], value, rtol=0, atol=0)
-    for name, value in untouched_encoder.items():
-        torch.testing.assert_close(target.actor_obstacle_encoder.state_dict()[name], value, rtol=0, atol=0)
-    old["stage"] = "s1"
-    with pytest.raises(ValueError, match="old obstacle geometry"):
-        target.initialize_from_stage_checkpoint(old, action_std=.02)
-    with pytest.raises(ValueError, match="eight-envelope"):
-        target.load_state_dict(old)
-
-
 def test_residual_omits_redundant_fields_without_changing_base_or_critic():
     config = load_config(ROOT / "configs/experiments/paper_full.yaml")
     config["device"] = "cpu"
@@ -162,10 +142,8 @@ def test_residual_omits_redundant_fields_without_changing_base_or_critic():
     torch.testing.assert_close(compact[:, :6], observation[:, :6])
     torch.testing.assert_close(compact[:, 6:], observation[:, 22:28])
     assert agent.residual_actor[0].in_features == 50
-    assert agent.actor[0].in_features == 34
+    assert agent.actor[0].in_features == 29
     assert agent.value[0].in_features == 66
-    torch.testing.assert_close(agent._base_actor_input(observation)[:, 6:22], observation[:, 6:22])
-    torch.testing.assert_close(agent._base_actor_input(observation)[:, 28:34], observation[:, 28:34])
     torch.testing.assert_close(
         agent._encode_observation(observation, agent.value_obstacle_encoder)[:, 6:22],
         observation[:, 6:22],
@@ -211,7 +189,9 @@ def test_first_envelope_plane_pair_is_not_measured_or_encoded_as_contact():
         assert plane.distances[0] == pytest.approx(.20)
         assert plane.risk_per_link[0] == 0.0
         assert plane.distance_min == pytest.approx(np.min(plane.distances[1:]))
-        assert observation[28] == pytest.approx(1.0)
+        assert observation[28] == pytest.approx(
+            plane.distances[-1] / PLANE_CLEARANCE_SCALE_M
+        )
         np.testing.assert_allclose(
             plane.distances[1:],
             [item.lowest_z() - env.mounting_plane_height for item in envelopes[1:]],
@@ -251,7 +231,10 @@ def test_ignored_plane_slot_does_not_cap_external_clearance_or_base_prediction()
             patch.object(env, "_policy_obstacle_obb", return_value=(
                 np.zeros(3), np.full(3, .1), np.array([0, 0, 0, 1]),
             )),
-            patch.object(env.robot.envelope_model.distance_query, "closest_distances", side_effect=distance_rows),
+            patch.object(p, "nativeEnvelopeDistances", side_effect=[
+                (row[None], plane.distances.astype(np.float64) + env.mounting_plane_height)
+                for row in distance_rows
+            ]),
         ):
             changes = env.base_clearance_changes(np.full(6, .02))
         assert changes[0] == pytest.approx(-.015 / OBSTACLE_CLEARANCE_SCALE_M, abs=1e-6)
@@ -272,15 +255,26 @@ def test_plane_mesh_proximity_excludes_only_first_slot_and_keeps_true_contacts()
         contact[3] = env._link_name_to_id["upper_arm_link"]
         contact[4] = -1
         contact[8] = -.005
-        with patch.object(p, "getClosestPoints", return_value=[contact]):
+        world = p._world(env.client_id)
+        arm_geoms = set(world.geom_ids(env.robot_id, contact[3]))
+        def pair_distances(plan, _model, _data, distance):
+            return np.asarray([
+                contact[8] if int(geom) in arm_geoms else distance
+                for geom in plan.first
+            ])
+        with patch.object(p.DistancePairs, "evaluate", autospec=True, side_effect=pair_distances):
             distances = env._mesh_link_clearances(include_mounting_plane=True)
         assert distances[0] == pytest.approx(.20)
         np.testing.assert_allclose(distances[1:3], -.005)
         # The same link still contributes to slot 1 for external obstacles.
-        env._obstacle_body_ids = [env.mounting_plane_id + 1000]
-        with patch.object(p, "getClosestPoints", return_value=[contact]):
+        shape = p.createCollisionShape(p.GEOM_BOX, halfExtents=[.05] * 3,
+                                       physicsClientId=env.client_id)
+        env._obstacle_body_ids = [p.createMultiBody(
+            baseCollisionShapeIndex=shape, basePosition=[2., 2., 2.],
+            physicsClientId=env.client_id)]
+        with patch.object(p.DistancePairs, "evaluate", autospec=True, side_effect=pair_distances):
             assert env._mesh_link_clearances(include_mounting_plane=False)[0] == pytest.approx(-.005)
-        with patch.object(p, "getContactPoints", return_value=[contact]):
+        with patch.object(p, "getCollisionFlags", return_value=4):
             assert env._collision_events()["environment_collision"]
         env._obstacle_body_ids = []
     finally:

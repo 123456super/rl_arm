@@ -107,7 +107,7 @@ class ObstacleMotionLSTM(nn.Module):
 
 @dataclass(frozen=True)
 class LSTMObstaclePredictor:
-    """CPU/GPU inference wrapper used directly by the PyBullet environment."""
+    """CPU/GPU inference wrapper used directly by the MuJoCo environment."""
 
     model: ObstacleMotionLSTM
     history_length: int
@@ -197,7 +197,7 @@ def load_lstm_predictor(
     model = ObstacleMotionLSTM(**model_config)
     model.load_state_dict(checkpoint["model_state_dict"], strict=True)
     target_device = torch.device(device)
-    model.to(target_device).eval()
+    model.to(target_device).eval().requires_grad_(False)
     return LSTMObstaclePredictor(
         model=model,
         history_length=history_length,

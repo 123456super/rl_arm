@@ -1,0 +1,26 @@
+# Deterministic replay of the hardest retained S2 screening group:
+# five simultaneously moving obstacles sampled from the four trained shapes.
+includes:
+  - paper_s2_lstm_sweep_count1to5.yaml
+thesis:
+  dynamic_motion:
+    randomize_size: true
+  scene_mixture:
+    s0: {none: 1.0}
+    s1: {static: 1.0}
+    s2: {static: 0.0, dynamic: 1.0, hybrid: 0.0}
+  static_obstacle_shape_probabilities:
+    box: 0.25
+    cylinder: 0.25
+    sphere: 0.25
+    capsule: 0.25
+    ellipsoid: 0.0
+    polyhedron_octahedron: 0.0
+    polyhedron_prism: 0.0
+    polyhedron_beveled: 0.0
+  static_obstacle_box_episode_probability: 0.0
+  dynamic_obstacle_count: 5
+  dynamic_active_count: 5
+  dynamic_composition_pairing: true
+  hybrid_static_obstacle_count_probabilities: {4: 1.0}
+  dynamic_obstacle_spacing: synchronized

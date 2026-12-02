@@ -6,7 +6,7 @@ from dataclasses import dataclass
 from collections.abc import Sequence
 
 import numpy as np
-import pybullet as p
+from rl_risk_sac.simulation import mujoco_backend as p
 
 from rl_risk_sac.utils.runtime_config import EnvelopeSpec
 
@@ -74,7 +74,7 @@ class EnvelopeState:
 
 
 class EnvelopeDistanceQuery:
-    """Bullet convex distance queries, isolated from the physical world.
+    """MuJoCo convex distance queries, isolated from the physical world.
 
     Only collision shapes are used: no query bodies or contacts enter the
     training simulation. A bounded cache is reset before shape accumulation
@@ -86,10 +86,28 @@ class EnvelopeDistanceQuery:
         self.shapes: dict[tuple, int] = {}
         self.max_cached_shapes = max_cached_shapes
         # Initial/goal/path envelope poses are queried against hundreds of
-        # candidate OBBs during one reset. Cache pure geometry, never Bullet
+        # candidate OBBs during one reset. Cache pure geometry, never simulator
         # shape IDs or query results. Exact endpoint keys also handle callers
         # mutating an EnvelopeState or its arrays in place.
         self._geometry_cache: dict[tuple, tuple[tuple, list[float], tuple]] = {}
+        self._minimum_geometry_cache: dict[tuple, tuple] = {}
+
+    def minimum_distance(self, envelopes: Sequence[EnvelopeState], position: np.ndarray,
+                         half_extents: np.ndarray, quaternion: Sequence[float], *, obstacle_kind: str = "box") -> float:
+        """Exact float64 minimum with bounded preparation caches for reset IK paths."""
+        key = tuple((e.shape, e.radius, e.start.dtype.str, e.start.tobytes(),
+                     e.end.dtype.str, e.end.tobytes()) for e in envelopes)
+        geometry = self._minimum_geometry_cache.get(key)
+        if geometry is None:
+            geometry = tuple(self._envelope_geometry(e) for e in envelopes)
+            if len(self._minimum_geometry_cache) >= 32:
+                self._minimum_geometry_cache.clear()
+            self._minimum_geometry_cache[key] = geometry
+        client = self._prepare(len(envelopes))
+        shapes = [self._shape(item[0]) for item in geometry]
+        return p.convexShapeMinimumDistance(
+            geometry, shapes, key, position, half_extents, quaternion,
+            physicsClientId=client, obstacle_kind=obstacle_kind)
 
     def _envelope_geometry(self, envelope: EnvelopeState) -> tuple:
         start, end = np.asarray(envelope.start), np.asarray(envelope.end)
@@ -128,12 +146,12 @@ class EnvelopeDistanceQuery:
     def closest_distances(
         self, envelopes: Sequence[EnvelopeState], position: np.ndarray,
         half_extents: np.ndarray, quaternion: Sequence[float], *,
-        prepared_geometry: tuple | None = None,
+        prepared_geometry: tuple | None = None, obstacle_kind: str = "box",
     ) -> np.ndarray:
         """Identical convex distances without unused nearest-point/normal arrays.
 
         Optional prepared geometry belongs only to the supplied current
-        envelopes. It contains no Bullet IDs, so bounded shape-cache resets
+        envelopes. It contains no simulator IDs, so bounded shape-cache resets
         between OBBs cannot invalidate it.
         """
         geometry = (self.prepare_distance_geometry(envelopes)
@@ -141,23 +159,11 @@ class EnvelopeDistanceQuery:
         if len(geometry) != len(envelopes):
             raise ValueError("prepared distance geometry must match envelope count")
         client = self._prepare(len(envelopes) + 1)
-        box = self._shape(("box", *map(float, half_extents)))
-        box_position = np.asarray(position).tolist()
-        box_quaternion = list(quaternion)
-        distances = np.empty(len(envelopes), dtype=np.float32)
-        for index, (key, center, orientation) in enumerate(geometry):
-            points = p.getClosestPoints(
-                -1, -1, 100.0,
-                collisionShapeA=self._shape(key), collisionShapeB=box,
-                collisionShapePositionA=center,
-                collisionShapeOrientationA=orientation,
-                collisionShapePositionB=box_position,
-                collisionShapeOrientationB=box_quaternion, physicsClientId=client,
-            )
-            if not points:
-                raise RuntimeError("convex envelope/OBB query returned no closest points")
-            distances[index] = min(float(point[8]) for point in points)
-        return distances
+        box = self._obstacle_shape(obstacle_kind, half_extents)
+        return p.convexShapeDistances(
+            geometry, [self._shape(item[0]) for item in geometry], box,
+            position, quaternion, physicsClientId=client,
+        )
 
     def _prepare(self, needed: int = 10) -> int:
         if self.client_id is None:
@@ -166,6 +172,61 @@ class EnvelopeDistanceQuery:
             p.resetSimulation(physicsClientId=self.client_id)
             self.shapes.clear()
         return self.client_id
+
+    def closest_distances_many(
+        self, envelopes: Sequence[EnvelopeState], obbs: Sequence[tuple], *,
+        prepared_geometry: tuple | None = None,
+    ) -> np.ndarray:
+        """Exact OBB-by-envelope matrix; share envelope poses across OBBs.
+
+        Reserve all shape IDs before each batch, so cache resets cannot leave
+        stale IDs. Small user-specified caches split the batch, not the shape
+        contract or distance calculation. Single-OBB queries keep their cheap
+        two-geometry scratch path.
+        """
+        geometry = (self.prepare_distance_geometry(envelopes)
+                    if prepared_geometry is None else prepared_geometry)
+        if len(geometry) != len(envelopes):
+            raise ValueError("prepared distance geometry must match envelope count")
+        if not obbs:
+            return np.empty((0, len(envelopes)), dtype=np.float32)
+        batch_size = max(1, self.max_cached_shapes - len(envelopes))
+        rows = []
+        for start in range(0, len(obbs), batch_size):
+            chunk = obbs[start:start + batch_size]
+            if len(chunk) == 1:
+                rows.append(self.closest_distances(
+                    envelopes, *chunk[0], prepared_geometry=geometry)[None, :])
+                continue
+            client = self._prepare(len(envelopes) + len(chunk))
+            shapes = [self._shape(item[0]) for item in geometry]
+            boxes = [(self._shape(("box", *map(float, half_extents))), position, quaternion)
+                     for position, half_extents, quaternion in chunk]
+            rows.append(p.convexShapeDistancesMany(
+                geometry, shapes, boxes, physicsClientId=client))
+        return rows[0] if len(rows) == 1 else np.concatenate(rows, axis=0)
+
+    def _obstacle_shape(self, kind, half_extents):
+        if kind == "box":
+            return self._shape(("box", *map(float, half_extents)))
+        key = ("obstacle", kind, *map(float, half_extents))
+        if key not in self.shapes:
+            self.shapes[key] = p.createObstacleShape(kind, half_extents, physicsClientId=self.client_id)
+        return self.shapes[key]
+
+    def obstacle_distance(self, position, half_extents, quaternion, kind,
+                          other_position, other_half_extents, other_quaternion, other_kind):
+        client = self._prepare(2)
+        a = self._obstacle_shape(kind, half_extents)
+        b = self._obstacle_shape(other_kind, other_half_extents)
+        points = p.getClosestPoints(
+            -1, -1, 100., collisionShapeA=a, collisionShapeB=b,
+            collisionShapePositionA=position, collisionShapeOrientationA=quaternion,
+            collisionShapePositionB=other_position, collisionShapeOrientationB=other_quaternion,
+            physicsClientId=client)
+        if not points:
+            raise RuntimeError("native obstacle pair query returned no distance")
+        return float(points[0][8])
 
     def _shape(self, key: tuple) -> int:
         if key not in self.shapes:
@@ -184,10 +245,10 @@ class EnvelopeDistanceQuery:
 
     def closest_points(
         self, envelopes: Sequence[EnvelopeState], position: np.ndarray,
-        half_extents: np.ndarray, quaternion: Sequence[float],
+        half_extents: np.ndarray, quaternion: Sequence[float], *, obstacle_kind: str = "box",
     ) -> list[tuple[np.ndarray, np.ndarray, np.ndarray, float]]:
         client = self._prepare(len(envelopes) + 1)
-        box = self._shape(("box", *map(float, half_extents)))
+        box = self._obstacle_shape(obstacle_kind, half_extents)
         box_position = np.asarray(position).tolist()
         box_quaternion = list(quaternion)
         results = []
@@ -217,12 +278,15 @@ class EnvelopeDistanceQuery:
         self.client_id = None
         self.shapes.clear()
         self._geometry_cache.clear()
+        self._minimum_geometry_cache.clear()
 
 
 class UR5EnvelopeModel:
     def __init__(self, specs: Sequence[EnvelopeSpec]) -> None:
         self.specs = tuple(specs)
         self.link_name_to_id: dict[str, int] = {}
+        self._frame_links: tuple[int, ...] = ()
+        self._frame_slots: tuple[int, ...] = ()
         self.distance_query = EnvelopeDistanceQuery()
         if tuple(spec.name for spec in self.specs) != tuple(map(str, range(1, 9))):
             raise ValueError("UR5 envelopes must be ordered and named 1 through 8")
@@ -236,21 +300,20 @@ class UR5EnvelopeModel:
         for spec in self.specs:
             if spec.link_name not in mapping:
                 raise ValueError(f"unknown envelope anchor link {spec.link_name!r}")
+        self._frame_links = tuple(dict.fromkeys(
+            mapping[spec.link_name] for spec in self.specs
+        ))
+        self._frame_slots = tuple(
+            self._frame_links.index(mapping[spec.link_name]) for spec in self.specs
+        )
 
     def states(self, robot_id: int, physics_client_id: int) -> list[EnvelopeState]:
-        poses = {}
+        positions, rotations = p.getLinkFrameMatrices(
+            robot_id, self._frame_links, physicsClientId=physics_client_id,
+        )
         states = []
-        for spec in self.specs:
-            link = self.link_name_to_id[spec.link_name]
-            if link not in poses:
-                state = p.getLinkState(
-                    robot_id, link, computeForwardKinematics=True, physicsClientId=physics_client_id
-                )
-                poses[link] = (
-                    np.asarray(state[4], dtype=np.float64),
-                    np.asarray(p.getMatrixFromQuaternion(state[5])).reshape(3, 3),
-                )
-            position, rotation = poses[link]
+        for spec, slot in zip(self.specs, self._frame_slots, strict=True):
+            position, rotation = positions[slot], rotations[slot]
             states.append(EnvelopeState(
                 position + rotation @ spec.start, position + rotation @ spec.end,
                 spec.radius, spec.name, spec.link_name, spec.shape, spec.color,

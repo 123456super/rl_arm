@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Display one UR5 joint configuration in the interactive PyBullet GUI."""
+"""Display one UR5 joint configuration in the interactive MuJoCo viewer."""
 
 from __future__ import annotations
 
@@ -7,7 +7,7 @@ import argparse
 from pathlib import Path
 
 import numpy as np
-import pybullet as p
+from rl_risk_sac.simulation import mujoco_backend as p
 
 from rl_risk_sac.envs.thesis_homotopy_env_reduced_observation import (
     ThesisHomotopyEnv,

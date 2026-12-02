@@ -6,7 +6,7 @@ from types import MethodType, SimpleNamespace
 from unittest.mock import patch
 
 import numpy as np
-import pybullet as p
+from rl_risk_sac.simulation import mujoco_backend as p
 import pytest
 
 from rl_risk_sac.envs.parallel_thesis_env import ParallelThesisEnvPool
@@ -23,9 +23,15 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 def config():
-    cfg = load_config(ROOT / 'configs/experiments/paper_s1_single_obb_smooth_10deg_delta3_horizon120_2m.yaml')
+    cfg = load_config(ROOT / 'configs/experiments/paper_s1_shape_count_mix_resume10m.yaml')
     cfg['device'] = 'cpu'
     cfg['device_selection']['print_summary'] = False
+    cfg['thesis']['static_obstacle_box_episode_probability'] = 0.0
+    cfg['thesis']['static_obstacle_shape_probabilities'] = {
+        'box': 1.0, 'cylinder': 0.0, 'sphere': 0.0, 'capsule': 0.0,
+        'ellipsoid': 0.0, 'polyhedron_octahedron': 0.0,
+        'polyhedron_prism': 0.0, 'polyhedron_beveled': 0.0,
+    }
     return cfg
 
 
@@ -36,9 +42,9 @@ def legacy_envelope_geometry(_query, envelope):
     return key, envelope.center.tolist(), segment_quaternion(envelope.start, envelope.end)
 
 
-def legacy_path_is_blocked(env, states, position, half, quaternion):
+def legacy_path_is_blocked(env, states, position, half, quaternion, **query):
     return min(
-        env._minimum_obstacle_clearance_for(state, position, half, quaternion)
+        env._minimum_obstacle_clearance_for(state, position, half, quaternion, **query)
         for state in states
     ) <= env.physical_path_clearance_max
 

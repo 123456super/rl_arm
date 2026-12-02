@@ -11,7 +11,7 @@ from rl_risk_sac.tasks.reference_reaching import clearance_margin_penalty
 from rl_risk_sac.utils.config import load_config, validate_config
 
 ROOT = Path(__file__).resolve().parents[1]
-CONFIG = ROOT / "configs/experiments/paper_s1_single_obb_margin30_process_finetune2m.yaml"
+CONFIG = ROOT / "configs/experiments/paper_s1_shape_count_mix_resume10m.yaml"
 
 
 def config():
@@ -101,7 +101,10 @@ def test_substep_measurement_uses_same_masked_envelopes_and_preserves_execution(
             # Check against full observation geometry, including plane exclusion.
             geometry = current._aggregate_obstacle_geometries(current._safety_geometries())
             expected = np.where(geometry.clearance_mask, geometry.distances, .2)
-            np.testing.assert_array_equal(values, expected)
+            # Native site frames avoid endpoint/quaternion roundtrips. The
+            # equivalent convex query may differ by float32 rounding, well
+            # below one micrometre; masks and substep counts stay exact.
+            np.testing.assert_allclose(values, expected, atol=1.e-7, rtol=0.)
             samples.append(values.copy())
             return values
 

@@ -13,7 +13,7 @@ from rl_risk_sac.envs.thesis_homotopy_env_reduced_observation import ThesisHomot
 from rl_risk_sac.tasks.reference_reaching import REFERENCE_PPO_OBSERVATION_DIM
 from rl_risk_sac.utils.config import load_config, validate_config
 
-CONFIG = Path(__file__).resolve().parents[1] / 'configs/experiments/paper_s1_single_obb_smooth_10deg_delta3_horizon120_2m.yaml'
+CONFIG = Path(__file__).resolve().parents[1] / 'configs/experiments/paper_s1_shape_count_mix_resume10m.yaml'
 
 
 def config():
@@ -145,23 +145,6 @@ def test_deployment_handoff_and_checkpoint_roundtrip():
     unbounded=ThesisPPOAgent(REFERENCE_PPO_OBSERVATION_DIM,6,cfg)
     with pytest.raises(ValueError,match='action bound differs'):
         unbounded.load_state_dict(agent.state_dict())
-
-
-def test_legacy_checkpoint_load_retains_weights_but_explicitly_changes_distribution():
-    cfg=config()
-    cfg['thesis']['residual_joint_delta_limit_rad']=None
-    old=ThesisPPOAgent(REFERENCE_PPO_OBSERVATION_DIM,6,cfg)
-    state=deepcopy(old.state_dict())
-    state.pop('residual_joint_delta_limit_rad')
-    state.pop('action_distribution')
-    cfg['thesis']['residual_joint_delta_limit_rad']=np.deg2rad(6)
-    target=ThesisPPOAgent(REFERENCE_PPO_OBSERVATION_DIM,6,cfg)
-    with pytest.warns(UserWarning,match='unbounded checkpoint'):
-        target.load_state_dict(state)
-    for name in ['actor','residual_actor','actor_obstacle_encoder','value']:
-        for key,value in getattr(old,name).state_dict().items():
-            torch.testing.assert_close(getattr(target,name).state_dict()[key],value,rtol=0,atol=0)
-    torch.testing.assert_close(target.actor_log_std,old.actor_log_std)
 
 
 def test_s0_and_legacy_unbounded_policies_keep_original_distribution():

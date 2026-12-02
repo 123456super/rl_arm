@@ -14,7 +14,7 @@ from rl_risk_sac.envs.thesis_homotopy_env_reduced_observation import ThesisHomot
 from rl_risk_sac.envs.thesis_static_obstacles import ObstacleSamplingError
 from rl_risk_sac.utils.config import load_config, validate_config
 
-CONFIG = Path(__file__).resolve().parents[1] / 'configs/experiments/paper_s1_single_obb_smooth_10deg_delta3_horizon120_2m.yaml'
+CONFIG = Path(__file__).resolve().parents[1] / 'configs/experiments/paper_s1_shape_count_mix_resume10m.yaml'
 SPEC = {'layout': 'grounded_path', 'static_obstacle_count': 1, 'physical_layout_plan': ()}
 
 
@@ -22,6 +22,7 @@ def config():
     cfg = load_config(CONFIG)
     cfg['device'] = 'cpu'
     cfg['device_selection']['print_summary'] = False
+    cfg['thesis']['static_obstacle_box_episode_probability'] = 0.0
     return cfg
 
 
@@ -31,7 +32,7 @@ def test_exhausted_candidates_redraw_shape_without_resampling_goal_or_relaxing_c
                          static_obstacle_layout_probabilities={'suspended_path': 1.})
     env = ThesisHomotopyEnv(cfg)
     seen = set()
-    def blocked(_envelopes, _position, half, quaternion):
+    def blocked(_envelopes, _position, half, quaternion, **_query):
         seen.add((tuple(half), tuple(quaternion)))
         return .04  # Below 50 mm: no attempt may accept this candidate.
     try:

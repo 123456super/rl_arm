@@ -32,7 +32,7 @@ class SceneSamplingResetError(RuntimeError):
     """A failed strict reset; the worker is still alive and can be retried."""
 
 
-# Every PyBullet environment is deliberately pinned to one physical CPU.  A
+# Every MuJoCo environment is deliberately pinned to one physical CPU.  A
 # spawned child imports NumPy/PyTorch before entering ``_worker``; without
 # these limits their native runtimes size thread pools for the whole machine
 # and then all of those threads contend for the child's single assigned CPU.
@@ -79,8 +79,11 @@ def _worker(
     torch.set_num_interop_threads(1)
     env = _environment_class(config)(config)
     from rl_risk_sac.envs.thesis_static_obstacles import ObstacleSamplingError
-    from rl_risk_sac.envs.thesis_scene_replay import StaticSceneReplay
+    from rl_risk_sac.envs.thesis_scene_replay import (
+        StaticSceneReplay, export_static_scene, import_static_scene,
+    )
     scene_replay = StaticSceneReplay(env)
+    last_reset = None
     cache_validation_resets = bool(
         config["thesis"].get("path_scene_base_validation", {}).get("enabled", False)
     )
@@ -94,10 +97,12 @@ def _worker(
                 if command == "replay_reset":
                     cached = scene_replay.restore(contract, reset_seed)
                     if cached is not None:
+                        last_reset = cached
                         connection.send(cached)
                         continue
-                # Release Bullet snapshots before a reset can remove bodies.
+                # Release MuJoCo snapshots before a reset can remove bodies.
                 scene_replay.clear()
+                last_reset = None
                 try:
                     env.configure_episode(**contract)
                     observation, info = env.reset(seed=reset_seed)
@@ -110,10 +115,20 @@ def _worker(
                         else _SamplingFailure(info, message)
                     )
                 else:
+                    last_reset = (observation, info)
                     if command == "try_reset" and cache_validation_resets:
                         scene_replay.capture(contract, reset_seed, (observation, info))
                     connection.send((True, observation, info, "")
                                     if command == "try_reset" else (observation, info))
+            elif command == 'export_static_scene':
+                scene_replay.clear()
+                if last_reset is None:
+                    raise RuntimeError('no static reset is available for transfer')
+                connection.send(export_static_scene(env, last_reset))
+            elif command == 'import_static_scene':
+                scene_replay.clear()
+                last_reset = import_static_scene(env, payload)
+                connection.send(last_reset)
             elif command in {"step", "step_base_validation"}:
                 profile_started = time.perf_counter() if os.environ.get("THESIS_PROFILE") == "1" else None
                 if command == "step_base_validation":
@@ -168,7 +183,7 @@ def _worker(
 
 
 class ParallelThesisEnvPool:
-    """Process-isolated PyBullet environments controlled by one learner process."""
+    """Process-isolated MuJoCo environments controlled by one learner process."""
 
     supports_base_clearance_step_context = True
 
@@ -295,6 +310,21 @@ class ParallelThesisEnvPool:
             actions, base_clearance_changes=base_clearance_changes
         )
         return self.recv_steps()
+
+    def export_static_scenes(self, indices: Collection[int]) -> dict[int, bytes]:
+        if self._pending_step_indices is not None:
+            raise RuntimeError('cannot export scenes while a step is pending')
+        indices = tuple(indices)
+        for index in indices:
+            self.connections[index].send(('export_static_scene', None))
+        return {index: self._receive(index) for index in indices}
+
+    def import_static_scenes(self, packets: dict[int, bytes]) -> dict[int, tuple]:
+        if self._pending_step_indices is not None:
+            raise RuntimeError('cannot import scenes while a step is pending')
+        for index, packet in packets.items():
+            self.connections[index].send(('import_static_scene', packet))
+        return {index: self._receive(index) for index in packets}
 
     def pose_crossing_diagnostics_many(
         self, indices: Collection[int],

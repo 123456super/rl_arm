@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from contextlib import contextmanager
+
 from dataclasses import dataclass
 from pathlib import Path
 import time
@@ -8,9 +10,12 @@ from typing import Any, Callable
 import gymnasium as gym
 from gymnasium import spaces
 import numpy as np
-import pybullet as p
+from rl_risk_sac.simulation import mujoco_backend as p
 
 from rl_risk_sac.envs.thesis_goal_sampling import GoalSamplingMixin
+from rl_risk_sac.simulation.obstacle_primitives import (
+    OBSTACLE_KINDS, shape_probabilities, box_rehearsal_probability, draw_training_shape_plan,
+)
 from rl_risk_sac.envs.joint_motion_controller import BoundedJointMotionController
 from rl_risk_sac.envs.thesis_dynamic_obstacles import DynamicObstacleMixin
 from rl_risk_sac.envs.thesis_static_obstacles import (
@@ -21,7 +26,7 @@ from rl_risk_sac.envs.thesis_static_obstacles import (
 )
 from rl_risk_sac.envs.thesis_reward import compute_step_reward
 from rl_risk_sac.prediction import LSTMObstaclePredictor, load_lstm_predictor
-from rl_risk_sac.robots.pybullet_robot import PyBulletRobot
+from rl_risk_sac.robots.mujoco_robot import MuJoCoRobot
 from rl_risk_sac.robots.ur5_envelopes import ENVELOPE_COUNT, COLLISION_LINK_NAMES
 from rl_risk_sac.tasks.reference_reaching import (
     BASE_CLEARANCE_DELTA_FEATURE_DIM,
@@ -33,12 +38,12 @@ from rl_risk_sac.tasks.reference_reaching import (
     compute_self_collision_geometry,
     compute_thesis_geometry,
     pose_error,
-    quaternion_to_matrix,
     obstacle_feature_dim,
     reference_point_errors,
     reference_ppo_observation_dim,
 )
 from rl_risk_sac.utils.runtime_config import RuntimeConfig
+from rl_risk_sac.utils.obstacle_counts import hybrid_static_count_distribution, dynamic_obstacle_count, dynamic_active_count
 from rl_risk_sac.tasks.s0_reaching import S0_OBSERVATION_DIM, build_s0_observation
 
 
@@ -66,10 +71,9 @@ class ThesisHomotopyEnv(
         # Visualization-only wall-clock pacing.  Normal training/evaluation
         # leaves this at zero, so it cannot change simulation semantics or
         # throughput.  Human replay may set it to physics_dt / playback_speed
-        # to make all 240 Hz substeps visible in the PyBullet GUI.
+        # to make all 240 Hz substeps visible in the MuJoCo viewer.
         self._visualization_substep_delay_s = 0.0
         self._visualization_input_callback: Callable[[], None] | None = None
-        self._evaluation_counterfactual_variant: str | None = None
         self._episode_obstacle_sampling_spec: dict[str, Any] | None = None
         self._evaluation_forced_goal: tuple[
             np.ndarray, np.ndarray, np.ndarray
@@ -85,6 +89,22 @@ class ThesisHomotopyEnv(
             dtype=bool,
         )
         thesis = config["thesis"]
+        self.static_obstacle_shape_probabilities = shape_probabilities(
+            thesis.get("static_obstacle_shape_probabilities"))
+        self.static_obstacle_box_episode_probability = box_rehearsal_probability(thesis)
+        self.shape_generalization_enabled = bool(np.any(self.static_obstacle_shape_probabilities[1:] > 0))
+        self.dynamic_endpoint_clearance_scope = str(thesis.get('dynamic_endpoint_clearance_scope', 'full_path'))
+        self.dynamic_obstacle_count = dynamic_obstacle_count(thesis)
+        self.dynamic_active_count = dynamic_active_count(thesis)
+        self.dynamic_composition_pairing = bool(thesis.get("dynamic_composition_pairing", False))
+        self.dynamic_obstacle_spacing = str(thesis.get("dynamic_obstacle_spacing", "legacy"))
+        if self.dynamic_obstacle_spacing not in {"legacy", "synchronized"}:
+            raise ValueError("dynamic_obstacle_spacing must be legacy or synchronized")
+        if self.dynamic_endpoint_clearance_scope not in {'full_path', 'current'}:
+            raise ValueError('dynamic_endpoint_clearance_scope must be full_path or current')
+        if thesis.get("simulation_backend", "mujoco") != "mujoco":
+            raise ValueError("only the MuJoCo simulation backend is supported")
+        self.simulation_backend = "mujoco"
         self.simple_reaching_mode = bool(thesis["simple_reaching_mode"])
         self.terminate_on_collision = bool(thesis["terminate_on_collision"])
         observation = thesis["observation"]
@@ -228,6 +248,7 @@ class ThesisHomotopyEnv(
         if not np.isfinite(self.obstacle_speed) or self.obstacle_speed <= 0.0:
             raise ValueError("obstacle_speed must be finite and positive")
         dynamic_motion = thesis["dynamic_motion"]
+        self.dynamic_obstacle_randomize_size = bool(dynamic_motion.get("randomize_size", False))
         self.dynamic_motion_mode = str(dynamic_motion["mode"])
         if self.dynamic_motion_mode != "smooth_linear_oscillation":
             raise ValueError(
@@ -357,7 +378,7 @@ class ThesisHomotopyEnv(
         self.reference_proximity_mode = str(
             reward.get("reference_proximity_mode", "legacy_base_gated")
         )
-        if self.reference_proximity_mode not in {"legacy_base_gated", "dual_zone_envelope", "clearance_margin_envelope"}:
+        if self.reference_proximity_mode not in {"legacy_base_gated", "clearance_margin_envelope"}:
             raise ValueError("unknown reference proximity mode")
         self.reward_parameters = {
             # Archived checkpoint configurations retain their original scale.
@@ -472,17 +493,13 @@ class ThesisHomotopyEnv(
             raise ValueError("reference clearance risk cap must be at least one")
         if self.reward_parameters["reference_clearance_guard_distance"] <= 0.0:
             raise ValueError("reference clearance guard distance must be positive")
-        if self.reference_proximity_mode in {"dual_zone_envelope", "clearance_margin_envelope"}:
+        if self.reference_proximity_mode == "clearance_margin_envelope":
             if not (
                 0.0 < self.reward_parameters["reference_clearance_guard_distance"]
                 < self.reward_parameters["reference_obstacle_threshold"]
             ):
                 raise ValueError("dual-zone distances must satisfy 0 < guard < warning")
-            if (self.reference_proximity_mode == "dual_zone_envelope"
-                    and self.reward_parameters["reference_obstacle_clearance_power"] != 2.0):
-                raise ValueError("dual-zone proximity requires clearance power 2")
-            if (self.reference_proximity_mode == "clearance_margin_envelope"
-                    and self.reward_parameters["reference_obstacle_clearance_power"] <= 1.0):
+            if self.reward_parameters["reference_obstacle_clearance_power"] <= 1.0:
                 raise ValueError("clearance-margin proximity requires power greater than one")
             if progress_enabled:
                 raise ValueError("dual-zone proximity replaces clearance-progress shaping")
@@ -524,11 +541,12 @@ class ThesisHomotopyEnv(
         self.rng = np.random.default_rng(int(config["seed"]))
 
         self.client_id = p.connect(p.GUI if render_mode == "human" else p.DIRECT)
+        p.configureWorld(physicsClientId=self.client_id, **thesis.get("mujoco", {}))
         if self.client_id < 0:
             raise RuntimeError(
-                "failed to connect to PyBullet; human rendering requires an available display"
+                "failed to connect to MuJoCo; human rendering requires an available display"
             )
-        self.robot = PyBulletRobot(
+        self.robot = MuJoCoRobot(
             self.runtime.robot,
             Path(config["robot"]["urdf"]),
             self.client_id,
@@ -583,19 +601,6 @@ class ThesisHomotopyEnv(
         self.obstacle_feature_dim = obstacle_feature_dim(
             self.obstacle_feature_mode
         )
-        self.route_size_scale = float(
-            obstacle_set_config.get("route_size_scale_m", 0.25)
-        )
-        self.route_position_scale = float(
-            obstacle_set_config.get("route_position_scale_m", 0.75)
-        )
-        if (
-            not np.isfinite(self.route_size_scale)
-            or not np.isfinite(self.route_position_scale)
-            or self.route_size_scale <= 0.0
-            or self.route_position_scale <= 0.0
-        ):
-            raise ValueError("route feature scales must be finite and positive")
         if self.max_obstacles < 1:
             raise ValueError("observation.obstacle_set.max_obstacles must be positive")
         raw_count_probabilities = thesis["static_obstacle_count_probabilities"]
@@ -632,6 +637,8 @@ class ThesisHomotopyEnv(
         self.hybrid_static_obstacle_count = int(
             thesis["hybrid_static_obstacle_count"]
         )
+        self.hybrid_static_obstacle_counts, self.hybrid_static_obstacle_count_probabilities = (
+            hybrid_static_count_distribution(thesis))
         if (
             self.hybrid_static_obstacle_count < 1
             or self.hybrid_static_obstacle_count + 1 > self.max_obstacles
@@ -769,7 +776,6 @@ class ThesisHomotopyEnv(
         scene: str,
         *,
         terminate_on_success: bool = True,
-        counterfactual_variant: str | None = None,
         forced_goal_position: np.ndarray | None = None,
         forced_goal_quaternion: np.ndarray | None = None,
         forced_goal_joint_positions: np.ndarray | None = None,
@@ -793,7 +799,7 @@ class ThesisHomotopyEnv(
             plan = tuple(obstacle_sampling_spec.get("physical_layout_plan", ()))
             if layout not in self.static_obstacle_layouts or not 1 <= count <= self.max_obstacles:
                 raise ValueError("invalid obstacle_sampling_spec layout or count")
-            if scene == "hybrid" and count != self.hybrid_static_obstacle_count:
+            if scene == "hybrid" and count not in self.hybrid_static_obstacle_counts:
                 raise ValueError("retry cannot change hybrid obstacle count")
             if layout == "physical_mixed":
                 if len(plan) != count or any(label not in _PHYSICAL_STATIC_LAYOUTS for label in plan):
@@ -804,14 +810,20 @@ class ThesisHomotopyEnv(
                 "layout": layout, "static_obstacle_count": count,
                 "physical_layout_plan": plan,
             }
-        variants = {"low_wide", "tall_narrow", "offset_left", "offset_right"}
-        if counterfactual_variant is not None:
-            if scene != "static":
-                raise ValueError("counterfactual obstacle evaluation requires static scene")
-            if counterfactual_variant not in variants:
-                raise ValueError(
-                    f"unknown counterfactual variant {counterfactual_variant!r}"
-                )
+            if "shape_plan" in obstacle_sampling_spec:
+                shapes = tuple(obstacle_sampling_spec["shape_plan"])
+                allowed = {kind for kind, weight in zip(OBSTACLE_KINDS, self.static_obstacle_shape_probabilities)
+                           if weight > 0}
+                if self.static_obstacle_box_episode_probability > 0:
+                    allowed.add("box")
+                mode = obstacle_sampling_spec.get("shape_sampling_mode", "mixed_shapes")
+                expected_count = count + int(scene == "hybrid")
+                if (len(shapes) != expected_count or not set(shapes) <= allowed
+                        or mode not in {"box_rehearsal", "mixed_shapes"}
+                        or (scene == "hybrid" and self.dynamic_obstacle_spacing != "synchronized")
+                        or (mode == "box_rehearsal" and set(shapes) != {"box"})):
+                    raise ValueError("invalid obstacle_sampling_spec shape plan")
+                self._episode_obstacle_sampling_spec.update(shape_plan=shapes, shape_sampling_mode=mode)
         goal_values = (
             forced_goal_position,
             forced_goal_quaternion,
@@ -820,17 +832,16 @@ class ThesisHomotopyEnv(
         if any(value is not None for value in goal_values) and not all(
             value is not None for value in goal_values
         ):
-            raise ValueError("forced counterfactual goal requires position, quaternion, and joints")
-        self._evaluation_counterfactual_variant = counterfactual_variant
+            raise ValueError("forced goal requires position, quaternion, and joints")
         self._evaluation_forced_goal = None
         if forced_goal_position is not None:
             position = np.asarray(forced_goal_position, dtype=np.float32)
             quaternion = np.asarray(forced_goal_quaternion, dtype=np.float32)
             joints = np.asarray(forced_goal_joint_positions, dtype=np.float32)
             if position.shape != (3,) or quaternion.shape != (4,) or joints.shape != (6,):
-                raise ValueError("invalid forced counterfactual goal dimensions")
+                raise ValueError("invalid forced goal dimensions")
             if not all(np.isfinite(value).all() for value in (position, quaternion, joints)):
-                raise ValueError("forced counterfactual goal must be finite")
+                raise ValueError("forced goal must be finite")
             self._evaluation_forced_goal = (
                 position.copy(), quaternion.copy(), joints.copy()
             )
@@ -852,6 +863,7 @@ class ThesisHomotopyEnv(
 
     def reset(self, *, seed: int | None = None, options: dict | None = None):
         del options
+        p.resetDynamics(physicsClientId=self.client_id)
         self._safety_clearance_cache = None
         if seed is not None:
             self.rng = np.random.default_rng(seed)
@@ -861,6 +873,8 @@ class ThesisHomotopyEnv(
         self._requested_obstacle_layout = None
         self._requested_static_obstacle_count = None
         self._requested_physical_layout_plan = ()
+        self._requested_shape_plan = None
+        self._episode_shape_sampling_mode = "configured_shapes"
         if (
             self.contract.scene in {"static", "hybrid"}
             and self.blocking_obstacle_mode
@@ -874,7 +888,7 @@ class ThesisHomotopyEnv(
             self._requested_static_obstacle_count = (
                 (int(self.rng.choice(self.static_obstacle_counts,
                                      p=self.static_obstacle_count_probabilities))
-                 if self.contract.scene == "static" else self.hybrid_static_obstacle_count)
+                 if self.contract.scene == "static" else self._sample_hybrid_static_count())
                 if spec is None else spec["static_obstacle_count"]
             )
             if self._requested_obstacle_layout == "physical_mixed":
@@ -890,11 +904,37 @@ class ThesisHomotopyEnv(
                         rng=self.rng,
                     ) if spec is None else tuple(spec["physical_layout_plan"])
                 )
+            if self.static_obstacle_box_episode_probability > 0 or (spec is not None and "shape_plan" in spec):
+                if self.contract.scene != "static":
+                    raise ValueError("box episode rehearsal supports static scenes only")
+                if spec is not None and "shape_plan" in spec:
+                    self._requested_shape_plan = tuple(spec["shape_plan"])
+                    self._episode_shape_sampling_mode = spec["shape_sampling_mode"]
+                else:
+                    self._requested_shape_plan, self._episode_shape_sampling_mode = draw_training_shape_plan(
+                        self._requested_static_obstacle_count, self.static_obstacle_shape_probabilities,
+                        self.rng, self.static_obstacle_box_episode_probability)
+        if self.dynamic_obstacle_spacing == "synchronized" and self.contract.scene in {"dynamic", "hybrid"}:
+            # Fix shape labels before goal rejection so difficult shapes cannot
+            # disappear from mixed cohorts when an initial scene is infeasible.
+            spec = self._episode_obstacle_sampling_spec
+            count = (self.dynamic_obstacle_count if self.contract.scene == "dynamic"
+                     else self._requested_static_obstacle_count + 1)
+            active = np.flatnonzero(self.static_obstacle_shape_probabilities)
+            self._requested_shape_plan = (tuple(spec["shape_plan"])
+                if spec is not None and "shape_plan" in spec else tuple(
+                    OBSTACLE_KINDS[int(active[0]) if len(active) == 1 else int(self.rng.choice(
+                        len(OBSTACLE_KINDS), p=self.static_obstacle_shape_probabilities))]
+                    for _ in range(count)))
+            self._episode_shape_sampling_mode = "mixed_shapes"
         sampling_spec = (None if self._requested_obstacle_layout is None else {
             "layout": self._requested_obstacle_layout,
             "static_obstacle_count": self._requested_static_obstacle_count,
             "physical_layout_plan": self._requested_physical_layout_plan,
         })
+        if sampling_spec is not None and self._requested_shape_plan is not None:
+            sampling_spec.update(shape_plan=self._requested_shape_plan,
+                                 shape_sampling_mode=self._episode_shape_sampling_mode)
         scene_attempt_limit = (
             1 if self._evaluation_forced_goal is not None
             else self.scene_sample_max_attempts
@@ -946,6 +986,7 @@ class ThesisHomotopyEnv(
             self._requested_obstacle_layout = None
             self._requested_static_obstacle_count = None
             self._requested_physical_layout_plan = ()
+            self._requested_shape_plan = None
             raise ObstacleSamplingError(
                 "failed to sample a feasible goal and obstacle scene after "
                 f"{scene_attempt_limit} goal attempts; "
@@ -959,6 +1000,7 @@ class ThesisHomotopyEnv(
         self._requested_static_obstacle_count = None
         self._requested_physical_layout_plan = ()
         self.step_count = 0
+        self._requested_shape_plan = None
         self.success_hold_count = 0
         self.obstacle_contact_seen = False
         self.environment_contact_seen = False
@@ -987,6 +1029,16 @@ class ThesisHomotopyEnv(
             info["obstacle_sampling_spec"] = sampling_spec
         info.update(self._geometry_info(geometry))
         info.update(self._self_geometry_info(self_geometry))
+        if self.dynamic_composition_pairing and self.contract.scene == "dynamic":
+            import hashlib
+            digest = hashlib.sha256("|".join(self.obstacle_kinds).encode())
+            for value in (self.goal_position, self.goal_quaternion, self.goal_joint_positions,
+                          self.obstacle_positions, self.obstacle_half_extents_all, self.obstacle_quaternions,
+                          self.dynamic_motion_centers, self.dynamic_motion_directions,
+                          self.dynamic_motion_amplitudes, self.dynamic_motion_angular_frequencies,
+                          self.dynamic_motion_phases):
+                digest.update(np.asarray(value, dtype="<f8").tobytes())
+            info["scene_geometry_digest"] = digest.hexdigest()
         return observation, info
 
 
@@ -1041,13 +1093,13 @@ class ThesisHomotopyEnv(
         external obstacles and the mounting plane before and after the Base
         command.  Values use the same 0.20 m scale as the set observations.
 
-        PyBullet state is restored exactly before returning, so this query has
-        no effect on the subsequent physical transition.
+        Prediction uses independent MuJoCo kinematics data, so this query
+        never modifies live state or the subsequent physical transition.
         """
         action = np.asarray(base_action, dtype=np.float64)
         if action.shape != (6,) or not np.isfinite(action).all():
             raise ValueError("base_action must contain six finite joint increments")
-        q, qdot = self.robot.joint_state_exact()
+        q, _ = self.robot.joint_state_exact()
         current_key = self._safety_clearance_key(q)
         cached = self._safety_clearance_cache
         if cached is not None and cached[0] == current_key:
@@ -1069,26 +1121,11 @@ class ThesisHomotopyEnv(
             predicted_q = np.clip(predicted_q, command_lower, command_upper)
         else:
             predicted_q = target
-        state_id = p.saveState(physicsClientId=self.client_id)
-        try:
-            for joint_id, position, velocity in zip(
-                self.robot.joint_ids, predicted_q, qdot, strict=True
-            ):
-                p.resetJointState(
-                    self.robot_id,
-                    joint_id,
-                    float(position),
-                    targetVelocity=float(velocity),
-                    physicsClientId=self.client_id,
-                )
-            predicted_distances = self._distance_only_safety_clearances()
-            changes = (
-                np.asarray(predicted_distances, dtype=np.float64)
-                - np.asarray(current_distances, dtype=np.float64)
-            ) / OBSTACLE_CLEARANCE_SCALE_M
-        finally:
-            p.restoreState(stateId=state_id, physicsClientId=self.client_id)
-            p.removeState(stateUniqueId=state_id, physicsClientId=self.client_id)
+        predicted_distances = self._distance_only_safety_clearances(joint_positions=predicted_q)
+        changes = (
+            np.asarray(predicted_distances, dtype=np.float64)
+            - np.asarray(current_distances, dtype=np.float64)
+        ) / OBSTACLE_CLEARANCE_SCALE_M
         if not np.isfinite(changes).all():
             raise RuntimeError("non-finite Base clearance-change prediction")
         result = changes.astype(np.float32)
@@ -1101,7 +1138,7 @@ class ThesisHomotopyEnv(
         if q is None:
             q, _ = self.robot.joint_state_exact()
         obbs = () if self.obstacle_id is None else tuple(
-            tuple(np.asarray(value).tobytes() for value in self._policy_obstacle_obb(index))
+            tuple(np.asarray(value).tobytes() for value in self._policy_query_obstacle(index))
             for index in range(len(self.obstacle_positions))
         )
         return (
@@ -1110,34 +1147,64 @@ class ThesisHomotopyEnv(
             self._plane_clearance_enabled.tobytes(),
         )
 
-    def _distance_only_safety_clearances(self) -> np.ndarray:
+    def _distance_only_safety_clearances(self, *, joint_positions=None) -> np.ndarray:
         """Same convex/OBB distances as observations, without velocity/risk/TTC.
 
         Keep float32 rounding and per-pair plane exclusions identical to
         _aggregate_obstacle_geometries. Never populate the current-state cache
-        here: this function is also called at a counterfactual configuration.
+        here: this function also queries an independent counterfactual pose.
         """
-        envelopes = self.robot.envelopes()
-        rows = []
-        if self.obstacle_id is not None:
-            query = self.robot.envelope_model.distance_query
-            # Only reuse within this physical state; Base counterfactuals,
-            # state restores and the next substep always prepare fresh poses.
-            distance_geometry = query.prepare_distance_geometry(envelopes)
-            for index in range(len(self.obstacle_positions)):
-                position, half_extents, quaternion = self._policy_obstacle_obb(index)
-                distances = query.closest_distances(
-                    envelopes, position, half_extents, quaternion,
-                    prepared_geometry=distance_geometry,
-                )
-                rows.append(distances)
+        obbs = getattr(self, '_process_envelope_obbs', None)
+        if obbs is None:
+            obbs = ([] if self.obstacle_id is None else [
+                self._policy_query_obstacle(index) for index in range(len(self.obstacle_positions))])
+        external, lowest_z = p.nativeEnvelopeDistances(
+            obbs, jointPositions=joint_positions, jointIndices=self.robot.joint_ids,
+            physicsClientId=self.client_id)
+        # Reduce the native matrix directly. Avoid building/stacking a list of
+        # tiny rows on every physical substep; the result is still owned and
+        # float32, with the same NaN/plane-mask semantics as the full query.
+        distances = (np.min(external, axis=0) if len(external)
+                     else np.full(ENVELOPE_COUNT, np.inf, dtype=np.float32))
         if self.mounting_plane_id is not None:
-            plane = self._plane_link_clearances(envelopes)
-            rows.append(np.where(self._plane_clearance_enabled, plane, np.inf))
-        if not rows:
-            return np.full(ENVELOPE_COUNT, PLANE_CLEARANCE_SCALE_M, dtype=np.float32)
-        distances = np.min(np.stack(rows), axis=0)
-        return np.where(np.isfinite(distances), distances, PLANE_CLEARANCE_SCALE_M).astype(np.float32)
+            plane = (lowest_z - self.mounting_plane_height).astype(np.float32)
+            np.minimum(distances, plane, out=distances, where=self._plane_clearance_enabled)
+        return np.where(np.isfinite(distances), distances, PLANE_CLEARANCE_SCALE_M).astype(np.float32, copy=False)
+
+    @contextmanager
+    def _prepared_process_envelopes(self, enabled):
+        """Snapshot static OBBs once per physical action, never cache distances.
+
+        Outside this scope all queries keep checking current array contents,
+        including in-place edits. Dynamic/LSTM scenes retain that path too.
+        """
+        previous = getattr(self, '_process_envelope_obbs', None)
+        previous_mesh = getattr(self, '_process_mesh_plan', None)
+        previous_contacts = getattr(self, '_process_contact_plan', None)
+        self._process_envelope_obbs = None
+        self._process_mesh_plan = self._process_contact_plan = None
+        try:
+            if enabled and self.contract.scene == 'static' and not np.any(self.obstacle_dynamic_mask):
+                self._process_envelope_obbs = p.prepareEnvelopeObbs(
+                    [] if self.obstacle_id is None else [
+                        self._policy_query_obstacle(index) for index in range(len(self.obstacle_positions))])
+                # A visualization callback may edit topology/masks mid-action.
+                # Normal training has a fixed contract for all 96 substeps.
+                if self._visualization_input_callback is None:
+                    self._process_mesh_plan = p.prepareMappedLinkDistances(
+                        self.robot_id, self._obstacle_body_ids, self._clearance_link_id_to_slots,
+                        planeBody=self.mounting_plane_id,
+                        planeIgnoredLinks=self._mounting_plane_ignored_link_ids,
+                        planeEnabled=self._plane_clearance_enabled, physicsClientId=self.client_id)
+                    self._process_contact_plan = p.prepareCollisionFlags(
+                        self.robot_id, self._obstacle_body_ids, self._collision_link_ids,
+                        self._self_link_rank, self.mounting_plane_id,
+                        self._mounting_plane_ignored_link_ids, physicsClientId=self.client_id)
+            yield
+        finally:
+            self._process_envelope_obbs = previous
+            self._process_mesh_plan = previous_mesh
+            self._process_contact_plan = previous_contacts
 
     def _plane_link_clearances(self, envelopes: list[Any] | None = None) -> np.ndarray:
         """Plane distances, with safe finite padding for excluded envelopes.
@@ -1306,7 +1373,7 @@ class ThesisHomotopyEnv(
             and not _base_validation
         )
         # Include the action's initial state, then every physical substep.
-        # Do not substitute Bullet mesh distances for observation envelopes.
+        # Do not substitute MuJoCo mesh distances for observation envelopes.
         process_envelope_clearances = (
             self._distance_only_safety_clearances()
             if measure_process_envelopes else None
@@ -1356,166 +1423,165 @@ class ThesisHomotopyEnv(
                 forces=self.motor_forces.tolist(),
                 physicsClientId=self.client_id,
             )
-        for substep_index in range(self.substeps):
-            if self.bounded_joint_motion_enabled:
-                if self.motion_controller is None:
-                    raise RuntimeError("bounded joint controller was not initialized")
-                # Bullet integrates at 240 Hz, whereas CB3.1 accepts commands
-                # at 125 Hz.  Update at the first physics instant at or after
-                # each real-controller tick, then hold the command until the
-                # next tick.  For a 0.4 s policy period this produces exactly
-                # 50 controller updates across 96 physics substeps.
-                physics_time = substep_index * self.physics_dt
-                next_control_time = controller_updates * self.real_control_dt
-                if physics_time + 1.0e-12 >= next_control_time:
-                    q_control = q_current
-                    if self._visualization_input_callback is not None:
-                        q_control, _ = self.robot.joint_state()
-                    motion_command = self.motion_controller.command(
-                        q_control,
-                        target_positions,
-                        self.real_control_dt,
-                    )
-                    last_commanded_velocity = motion_command.velocity
-                    if not _base_validation:
-                        peak_commanded_joint_jerk = max(
-                            peak_commanded_joint_jerk,
-                            float(np.max(np.abs(motion_command.jerk))),
+        with self._prepared_process_envelopes(measure_process_envelopes):
+            for substep_index in range(self.substeps):
+                if self.bounded_joint_motion_enabled:
+                    if self.motion_controller is None:
+                        raise RuntimeError("bounded joint controller was not initialized")
+                    # MuJoCo integrates at 240 Hz, whereas CB3.1 accepts commands
+                    # at 125 Hz.  Update at the first physics instant at or after
+                    # each real-controller tick, then hold the command until the
+                    # next tick.  For a 0.4 s policy period this produces exactly
+                    # 50 controller updates across 96 physics substeps.
+                    physics_time = substep_index * self.physics_dt
+                    next_control_time = controller_updates * self.real_control_dt
+                    if physics_time + 1.0e-12 >= next_control_time:
+                        q_control = q_current
+                        if self._visualization_input_callback is not None:
+                            q_control, _ = self.robot.joint_state()
+                        motion_command = self.motion_controller.command(
+                            q_control,
+                            target_positions,
+                            self.real_control_dt,
                         )
-                        commanded_joint_jerk_square_sum += float(
-                            np.sum(np.square(motion_command.jerk, dtype=np.float64))
+                        last_commanded_velocity = motion_command.velocity
+                        if not _base_validation:
+                            peak_commanded_joint_jerk = max(
+                                peak_commanded_joint_jerk,
+                                float(np.max(np.abs(motion_command.jerk))),
+                            )
+                            commanded_joint_jerk_square_sum += float(
+                                np.sum(np.square(motion_command.jerk, dtype=np.float64))
+                            )
+                            commanded_joint_jerk_sample_count += int(
+                                motion_command.jerk.size
+                            )
+                        controller_updates += 1
+                        velocity_limited_substeps += int(
+                            motion_command.joint_velocity_limited
                         )
-                        commanded_joint_jerk_sample_count += int(
-                            motion_command.jerk.size
+                        acceleration_limited_substeps += int(
+                            motion_command.joint_acceleration_limited
                         )
-                    controller_updates += 1
-                    velocity_limited_substeps += int(
-                        motion_command.joint_velocity_limited
+                        tcp_limited_substeps += int(
+                            motion_command.tcp_velocity_limited
+                        )
+                        p.setJointMotorControlArray(
+                            self.robot_id,
+                            self.robot.joint_ids,
+                            p.VELOCITY_CONTROL,
+                            targetVelocities=motion_command.velocity.tolist(),
+                            forces=self.motor_forces.tolist(),
+                            physicsClientId=self.client_id,
+                        )
+                # Move kinematic obstacles to the same physical timestamp before
+                # MuJoCo resolves robot contacts for this substep. Moving them
+                # afterwards would leave contact queries one 240 Hz step behind.
+                self._advance_obstacle()
+                p.stepSimulation(physicsClientId=self.client_id)
+                if measure_process_envelopes:
+                    substep_clearances = self._distance_only_safety_clearances()
+                    process_envelope_clearances = np.minimum(
+                        process_envelope_clearances, substep_clearances,
                     )
-                    acceleration_limited_substeps += int(
-                        motion_command.joint_acceleration_limited
+                    process_envelope_queries += 1
+                    process_envelope_below_margin_substeps += int(
+                        np.min(substep_clearances)
+                        < self.reward_parameters["reference_clearance_guard_distance"]
                     )
-                    tcp_limited_substeps += int(
-                        motion_command.tcp_velocity_limited
+                if not self.simple_reaching_mode and not _base_validation:
+                    swept_safety_clearances = np.minimum(
+                        swept_safety_clearances,
+                        self._mesh_link_clearances(
+                            query_distance=OBSTACLE_CLEARANCE_SCALE_M,
+                            include_mounting_plane=True,
+                        ),
                     )
-                    p.setJointMotorControlArray(
-                        self.robot_id,
-                        self.robot.joint_ids,
-                        p.VELOCITY_CONTROL,
-                        targetVelocities=motion_command.velocity.tolist(),
-                        forces=self.motor_forces.tolist(),
-                        physicsClientId=self.client_id,
+                    swept_clearance_queries += 1
+                if self._visualization_input_callback is not None:
+                    self._visualization_input_callback()
+                if self._visualization_substep_delay_s > 0.0:
+                    time.sleep(self._visualization_substep_delay_s)
+                executed_substeps += 1
+                # One read supplies velocity diagnostics, joint-limit checks and
+                # the next servo tick, all at the same physical timestamp.
+                q_current, measured_velocity = self.robot.joint_state()
+                if not _base_validation:
+                    measured_acceleration = (
+                        measured_velocity.astype(np.float64) - last_measured_velocity
+                    ) / self.physics_dt
+                    measured_jerk = (
+                        measured_acceleration - last_measured_acceleration
+                    ) / self.physics_dt
+                    last_measured_velocity = measured_velocity.astype(np.float64)
+                    last_measured_acceleration = measured_acceleration
+                    tcp_linear_velocity, tcp_angular_velocity = self.robot.end_effector_velocity()
+                    peak_joint_speed = max(
+                        peak_joint_speed, float(np.max(np.abs(measured_velocity)))
                     )
-            # Move kinematic obstacles to the same physical timestamp before
-            # Bullet resolves robot contacts for this substep. Moving them
-            # afterwards would leave contact queries one 240 Hz step behind.
-            self._advance_obstacle()
-            p.stepSimulation(physicsClientId=self.client_id)
-            if measure_process_envelopes:
-                substep_clearances = self._distance_only_safety_clearances()
-                process_envelope_clearances = np.minimum(
-                    process_envelope_clearances, substep_clearances,
+                    peak_joint_acceleration = max(
+                        peak_joint_acceleration,
+                        float(np.max(np.abs(measured_acceleration))),
+                    )
+                    peak_joint_jerk = max(
+                        peak_joint_jerk, float(np.max(np.abs(measured_jerk)))
+                    )
+                    joint_jerk_square_sum += float(np.sum(np.square(measured_jerk)))
+                    joint_jerk_sample_count += int(measured_jerk.size)
+                    peak_tcp_linear_speed = max(
+                        peak_tcp_linear_speed, float(np.linalg.norm(tcp_linear_velocity))
+                    )
+                    peak_tcp_angular_speed = max(
+                        peak_tcp_angular_speed, float(np.linalg.norm(tcp_angular_velocity))
+                    )
+                if self.simple_reaching_mode:
+                    events = self._collision_events()
+                    self_collision = self_collision or events["self_collision"]
+                    # A transient plane contact must survive until policy-step
+                    # accounting, just like self contact. Keep S0 nonterminal.
+                    environment_collision = (
+                        environment_collision or events["environment_collision"]
+                    )
+                    q_now = q_current
+                    joint_limit = joint_limit or bool(
+                        np.any(q_now < lower - self.joint_limit_tolerance)
+                        or np.any(q_now > upper + self.joint_limit_tolerance)
+                    )
+                    max_joint_limit_violation = max(max_joint_limit_violation, float(np.max(lower - q_now)), float(np.max(q_now - upper)))
+                    continue
+                # Physics/contact detection remains at 240 Hz. Predictive envelope
+                # geometry is diagnostic shaping, so sample obstacle clearance at
+                # 48 Hz and compute the exact endpoint again in _observe(). The
+                # expensive 15-pair self geometry is endpoint-only; real self
+                # contacts are still checked on every physics step below.
+                should_sample_obstacle_geometry = (
+                    not _base_validation and self.obstacle_id is not None
+                    and (substep_index + 1) < self.substeps
+                    and (substep_index + 1)
+                    % self.obstacle_geometry_check_interval == 0
                 )
-                process_envelope_queries += 1
-                process_envelope_below_margin_substeps += int(
-                    np.min(substep_clearances)
-                    < self.reward_parameters["reference_clearance_guard_distance"]
-                )
-            if not self.simple_reaching_mode and not _base_validation:
-                swept_safety_clearances = np.minimum(
-                    swept_safety_clearances,
-                    self._mesh_link_clearances(
-                        query_distance=OBSTACLE_CLEARANCE_SCALE_M,
-                        include_mounting_plane=True,
-                    ),
-                )
-                swept_clearance_queries += 1
-            if self._visualization_input_callback is not None:
-                self._visualization_input_callback()
-            if self._visualization_substep_delay_s > 0.0:
-                time.sleep(self._visualization_substep_delay_s)
-            executed_substeps += 1
-            # One read supplies velocity diagnostics, joint-limit checks and
-            # the next servo tick, all at the same physical timestamp.
-            q_current, measured_velocity = self.robot.joint_state()
-            if not _base_validation:
-                measured_acceleration = (
-                    measured_velocity.astype(np.float64) - last_measured_velocity
-                ) / self.physics_dt
-                measured_jerk = (
-                    measured_acceleration - last_measured_acceleration
-                ) / self.physics_dt
-                last_measured_velocity = measured_velocity.astype(np.float64)
-                last_measured_acceleration = measured_acceleration
-                _, _, tcp_linear_velocity, tcp_angular_velocity = (
-                    self.robot.end_effector_kinematics()
-                )
-                peak_joint_speed = max(
-                    peak_joint_speed, float(np.max(np.abs(measured_velocity)))
-                )
-                peak_joint_acceleration = max(
-                    peak_joint_acceleration,
-                    float(np.max(np.abs(measured_acceleration))),
-                )
-                peak_joint_jerk = max(
-                    peak_joint_jerk, float(np.max(np.abs(measured_jerk)))
-                )
-                joint_jerk_square_sum += float(np.sum(np.square(measured_jerk)))
-                joint_jerk_sample_count += int(measured_jerk.size)
-                peak_tcp_linear_speed = max(
-                    peak_tcp_linear_speed, float(np.linalg.norm(tcp_linear_velocity))
-                )
-                peak_tcp_angular_speed = max(
-                    peak_tcp_angular_speed, float(np.linalg.norm(tcp_angular_velocity))
-                )
-            if self.simple_reaching_mode:
+                if should_sample_obstacle_geometry:
+                    geometry = self._geometry()
+                    if geometry is not None:
+                        max_risk = max(max_risk, geometry.risk_max)
+                        min_distance = min(min_distance, geometry.distance_min)
                 events = self._collision_events()
+                obstacle_collision = obstacle_collision or events["obstacle_collision"]
                 self_collision = self_collision or events["self_collision"]
-                # A transient plane contact must survive until policy-step
-                # accounting, just like self contact. Keep S0 nonterminal.
-                environment_collision = (
-                    environment_collision or events["environment_collision"]
-                )
+                environment_collision = environment_collision or events["environment_collision"]
                 q_now = q_current
-                joint_limit = joint_limit or bool(
-                    np.any(q_now < lower - self.joint_limit_tolerance)
-                    or np.any(q_now > upper + self.joint_limit_tolerance)
-                )
                 max_joint_limit_violation = max(max_joint_limit_violation, float(np.max(lower - q_now)), float(np.max(q_now - upper)))
-                continue
-            # Physics/contact detection remains at 240 Hz. Predictive envelope
-            # geometry is diagnostic shaping, so sample obstacle clearance at
-            # 48 Hz and compute the exact endpoint again in _observe(). The
-            # expensive 15-pair self geometry is endpoint-only; real self
-            # contacts are still checked on every physics step below.
-            should_sample_obstacle_geometry = (
-                not _base_validation and self.obstacle_id is not None
-                and (substep_index + 1) < self.substeps
-                and (substep_index + 1)
-                % self.obstacle_geometry_check_interval == 0
-            )
-            if should_sample_obstacle_geometry:
-                geometry = self._geometry()
-                if geometry is not None:
-                    max_risk = max(max_risk, geometry.risk_max)
-                    min_distance = min(min_distance, geometry.distance_min)
-            events = self._collision_events()
-            obstacle_collision = obstacle_collision or events["obstacle_collision"]
-            self_collision = self_collision or events["self_collision"]
-            environment_collision = environment_collision or events["environment_collision"]
-            q_now = q_current
-            max_joint_limit_violation = max(max_joint_limit_violation, float(np.max(lower - q_now)), float(np.max(q_now - upper)))
-            joint_limit = joint_limit or max_joint_limit_violation > self.joint_limit_tolerance
-            terminal_contact = bool(
-                self.terminate_on_collision
-                and not self.simple_reaching_mode
-                and (obstacle_collision or self_collision)
-            )
-            # A nonterminal collision must not silently shorten the physical
-            # duration of a policy action. Only an explicitly terminal contact
-            # may interrupt the 100-substep control period.
-            if terminal_contact:
-                break
+                joint_limit = joint_limit or max_joint_limit_violation > self.joint_limit_tolerance
+                terminal_contact = bool(
+                    self.terminate_on_collision
+                    and not self.simple_reaching_mode
+                    and (obstacle_collision or self_collision)
+                )
+                # A nonterminal collision must not silently shorten the physical
+                # duration of a policy action. Only an explicitly terminal contact
+                # may interrupt the 100-substep control period.
+                if terminal_contact:
+                    break
 
         self.obstacle_contact_seen = self.obstacle_contact_seen or obstacle_collision
         self.environment_contact_seen = (
@@ -1661,7 +1727,7 @@ class ThesisHomotopyEnv(
             obstacle_clearances=(
                 () if endpoint_geometry is None or (
                     self.simple_reaching_mode
-                    and self.reference_proximity_mode in {"dual_zone_envelope", "clearance_margin_envelope"}
+                    and self.reference_proximity_mode == "clearance_margin_envelope"
                 )
                 else tuple(float(value) for value in endpoint_geometry.distances[
                     np.ones_like(endpoint_geometry.distances, dtype=bool)
@@ -1724,7 +1790,7 @@ class ThesisHomotopyEnv(
                 "near_clearance_source": (
                     "envelope_process_minimum" if measure_process_envelopes else
                     "envelope_endpoint"
-                    if self.reference_proximity_mode in {"dual_zone_envelope", "clearance_margin_envelope"}
+                    if self.reference_proximity_mode == "clearance_margin_envelope"
                     or self.simple_reaching_mode
                     else "bullet_swept"
                 ),
@@ -1955,44 +2021,23 @@ class ThesisHomotopyEnv(
             )
         self_geometry = self._self_geometry()
         obstacle_features = None
-        route_sizes_m: list[np.ndarray] = []
-        route_positions_m: list[np.ndarray] = []
         if obstacle_geometries and not self.simple_reaching_mode:
             if any(item.distances.shape != (ENVELOPE_COUNT,) for item in obstacle_geometries):
                 raise RuntimeError(
                     "obstacle encoding requires eight ordered UR5 envelope clearances"
                 )
             rows = []
-            for obstacle_index, item in enumerate(external_geometries):
+            for item in external_geometries:
                 row = [
                     item.distances / OBSTACLE_CLEARANCE_SCALE_M,
                     item.nearest_direction,
                 ]
-                if self.obstacle_feature_mode == "route_geometry":
-                    position, half_extents, quaternion = (
-                        self._policy_obstacle_obb(obstacle_index)
-                    )
-                    projected_size, path_position = self._route_geometry_features(
-                        position, half_extents, quaternion
-                    )
-                    row.extend((projected_size, path_position))
-                    route_sizes_m.append(
-                        projected_size * self.route_size_scale
-                    )
-                    route_positions_m.append(
-                        path_position * self.route_position_scale
-                    )
                 rows.append(np.concatenate(row))
             if plane_geometry is not None:
                 plane_row = [
                     plane_geometry.distances / OBSTACLE_CLEARANCE_SCALE_M,
                     plane_geometry.nearest_direction,
                 ]
-                if self.obstacle_feature_mode == "route_geometry":
-                    # The infinite mounting plane has no finite OBB centre or
-                    # route-dependent extent. Its clearance/direction fields
-                    # already identify its safety role without inventing a box.
-                    plane_row.extend((np.zeros(3), np.zeros(3)))
                 rows.append(np.concatenate(plane_row))
             obstacle_features = np.stack(rows).astype(np.float32)
         state_fields = dict(
@@ -2052,22 +2097,6 @@ class ThesisHomotopyEnv(
                 )
             ),
         }
-        if route_sizes_m:
-            primary_size = route_sizes_m[0]
-            primary_position = route_positions_m[0]
-            lateral_half_width = float(primary_size[1])
-            vertical_half_height = float(primary_size[2])
-            if vertical_half_height < 0.8 * lateral_half_width:
-                route_shape = "low_wide"
-            elif lateral_half_width < 0.8 * vertical_half_height:
-                route_shape = "tall_narrow"
-            else:
-                route_shape = "balanced"
-            info.update({
-                "primary_obstacle_route_shape": route_shape,
-                "primary_obstacle_route_half_extents_m": primary_size.copy(),
-                "primary_obstacle_route_position_m": primary_position.copy(),
-            })
         if np.any(self.obstacle_dynamic_mask):
             predicted_positions = []
             envelope_centers = []
@@ -2102,6 +2131,22 @@ class ThesisHomotopyEnv(
             })
         return observation, info, geometry, self_geometry, position_error, orientation_error
 
+    def _obstacle_kind(self, obstacle_index):
+        kinds = getattr(self, "obstacle_kinds", ())
+        return kinds[obstacle_index] if obstacle_index < len(kinds) else "box"
+
+    def _policy_query_obstacle(self, obstacle_index):
+        obb = self._policy_obstacle_obb(obstacle_index)
+        kind = self._policy_obstacle_kind(obstacle_index)
+        return obb if kind == "box" else (*obb, kind)
+
+    def _policy_obstacle_kind(self, obstacle_index):
+        # Prediction encloses any physical shape in a box. Its stretched axes
+        # must never be interpreted as native sphere/capsule dimensions.
+        if self.dynamic_prediction_enabled and self.obstacle_dynamic_mask[obstacle_index]:
+            return "box"
+        return self._obstacle_kind(obstacle_index)
+
     def _policy_obstacle_obb(
         self, obstacle_index: int,
     ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
@@ -2119,45 +2164,6 @@ class ThesisHomotopyEnv(
             np.asarray(position, dtype=np.float32),
             np.asarray(half_extents, dtype=np.float32),
             np.asarray(self.obstacle_quaternions[obstacle_index], dtype=np.float32),
-        )
-
-    def _route_geometry_features(
-        self,
-        position: np.ndarray,
-        half_extents: np.ndarray,
-        quaternion: np.ndarray,
-    ) -> tuple[np.ndarray, np.ndarray]:
-        """Project an OBB into a stable start-to-goal route frame.
-
-        The three size values are the OBB half-widths along the nominal path,
-        across it, and vertically.  The three location values are the centre's
-        coordinates in that same frame.  Unlike local OBB extents, these
-        features remain meaningful when a horizontal box is yawed.
-        """
-        start = np.asarray(self.episode_start_ee_position, dtype=np.float64)
-        goal = np.asarray(self.goal_position, dtype=np.float64)
-        horizontal = goal[:2] - start[:2]
-        norm = float(np.linalg.norm(horizontal))
-        if norm <= 1.0e-8:
-            along = np.asarray([1.0, 0.0, 0.0], dtype=np.float64)
-        else:
-            along = np.asarray(
-                [horizontal[0] / norm, horizontal[1] / norm, 0.0],
-                dtype=np.float64,
-            )
-        lateral = np.asarray([-along[1], along[0], 0.0], dtype=np.float64)
-        vertical = np.asarray([0.0, 0.0, 1.0], dtype=np.float64)
-        frame = np.stack((along, lateral, vertical), axis=0)
-        rotation = quaternion_to_matrix(quaternion)
-        projected_half_extents = (
-            np.abs(frame @ rotation) @ np.asarray(half_extents, dtype=np.float64)
-        )
-        relative_position = frame @ (
-            np.asarray(position, dtype=np.float64) - start
-        )
-        return (
-            (projected_half_extents / self.route_size_scale).astype(np.float32),
-            (relative_position / self.route_position_scale).astype(np.float32),
         )
 
     def _tcp_route_deviation(
@@ -2242,6 +2248,7 @@ class ThesisHomotopyEnv(
         half_extents: np.ndarray | None = None,
         quaternion: np.ndarray | None = None,
         link_motion: dict | None = None,
+        obstacle_kind: str = "box",
     ) -> ThesisGeometry:
         obstacle_half_extents = (
             self.obstacle_half_extents if half_extents is None else half_extents
@@ -2250,7 +2257,8 @@ class ThesisHomotopyEnv(
             self.obstacle_quaternion if quaternion is None else quaternion
         )
         contacts = self.robot.envelope_model.distance_query.closest_points(
-            envelopes, position, obstacle_half_extents, obstacle_quaternion
+            envelopes, position, obstacle_half_extents, obstacle_quaternion,
+            **({} if obstacle_kind == "box" else {"obstacle_kind": obstacle_kind})
         )
         return compute_thesis_geometry(
             envelopes,
@@ -2267,6 +2275,7 @@ class ThesisHomotopyEnv(
         position: np.ndarray,
         half_extents: np.ndarray | None = None,
         quaternion: np.ndarray | None = None,
+        *, obstacle_kind: str = "box",
     ) -> float:
         """Return the exact minimum envelope-to-current-OBB signed clearance."""
         obstacle_half_extents = (
@@ -2275,10 +2284,10 @@ class ThesisHomotopyEnv(
         obstacle_quaternion = (
             self.obstacle_quaternion if quaternion is None else quaternion
         )
-        contacts = self.robot.envelope_model.distance_query.closest_points(
-            envelopes, position, obstacle_half_extents, obstacle_quaternion
+        return self.robot.envelope_model.distance_query.minimum_distance(
+            envelopes, position, obstacle_half_extents, obstacle_quaternion,
+            **({} if obstacle_kind == "box" else {"obstacle_kind": obstacle_kind})
         )
-        return float(min(contact[3] for contact in contacts))
 
     def _obstacle_geometries(self) -> list[ThesisGeometry]:
         if self.obstacle_id is None:
@@ -2314,6 +2323,7 @@ class ThesisHomotopyEnv(
                 half_extents,
                 quaternion,
                 link_motion=link_motion,
+                obstacle_kind=self._policy_obstacle_kind(obstacle_index),
             ))
         return geometries
 
@@ -2381,7 +2391,7 @@ class ThesisHomotopyEnv(
         )
         pair_approaches = np.zeros(len(self._self_pair_link_ids), dtype=np.float32)
         # A whole-body self query returns contacts for adjacent and otherwise
-        # ignored links, then Python discards most of them.  Asking Bullet for
+        # ignored links, then Python discards most of them.  Asking MuJoCo for
         # only the 15 monitored pairs preserves the exact geometry contract
         # while avoiding that broad-phase/result-conversion overhead.
         for pair_index, (first, second) in enumerate(self._self_pair_link_ids):
@@ -2499,53 +2509,15 @@ class ThesisHomotopyEnv(
                 )
 
     def _collision_events(self) -> dict[str, bool]:
-        obstacle_collision = False
-        self_collision = False
-        environment_collision = False
-        # One robot-wide query is equivalent to the former three filtered
-        # queries and preserves per-physics-step collision detection at 240 Hz.
-        contacts = p.getContactPoints(
-            bodyA=self.robot_id,
-            physicsClientId=self.client_id,
-        )
-        for point in contacts:
-            if point[8] > 0.0:
-                continue
-            other_body = int(point[2])
-            robot_link = int(point[3])
-            other_link = int(point[4])
-            if (
-                other_body in self._obstacle_body_ids
-                and robot_link in self._collision_link_ids
-            ):
-                obstacle_collision = True
-            elif other_body == self.robot_id:
-                if (
-                    robot_link in self._self_link_rank
-                    and other_link in self._self_link_rank
-                    and abs(
-                        self._self_link_rank[robot_link]
-                        - self._self_link_rank[other_link]
-                    ) > 1
-                ):
-                    self_collision = True
-            elif (
-                self.mounting_plane_id is not None
-                and other_body == self.mounting_plane_id
-                and robot_link in self._collision_link_ids
-                and robot_link not in self._mounting_plane_ignored_link_ids
-            ):
-                environment_collision = True
-            if (
-                (not self._obstacle_body_ids or obstacle_collision)
-                and self_collision
-                and (self.mounting_plane_id is None or environment_collision)
-            ):
-                break
+        flags = p.getCollisionFlags(
+            self.robot_id, self._obstacle_body_ids, self._collision_link_ids,
+            self._self_link_rank, self.mounting_plane_id,
+            self._mounting_plane_ignored_link_ids, physicsClientId=self.client_id,
+            prepared=getattr(self, '_process_contact_plan', None))
         return {
-            "obstacle_collision": bool(obstacle_collision),
-            "self_collision": bool(self_collision),
-            "environment_collision": bool(environment_collision),
+            "obstacle_collision": bool(flags & 1),
+            "self_collision": bool(flags & 2),
+            "environment_collision": bool(flags & 4),
         }
 
     def _mesh_link_clearances(
@@ -2556,37 +2528,25 @@ class ThesisHomotopyEnv(
     ) -> np.ndarray:
         """Map true link-mesh clearances to the eight safety-envelope slots.
 
-        One robot/body query returns all link contacts for an obstacle.  This
-        is cheap enough to run at every 240 Hz physics substep and therefore
-        captures transient swept-path near misses that endpoint envelope/OBB
-        geometry cannot see.
+        Query the identical native mesh distances without constructing unused
+        contact-point/normal tuples. Retain every 240 Hz substep, link/plane
+        exclusion and eight-slot mapping used by the original diagnostics.
         """
         distance_limit = float(query_distance)
         if not np.isfinite(distance_limit) or distance_limit <= 0.0:
             raise ValueError("mesh-clearance query distance must be positive")
-        distances = np.full(ENVELOPE_COUNT, distance_limit, dtype=np.float32)
-        bodies = [(body_id, False) for body_id in self._obstacle_body_ids]
-        if include_mounting_plane and self.mounting_plane_id is not None:
-            bodies.append((self.mounting_plane_id, True))
-        for body_id, is_plane in bodies:
-            points = p.getClosestPoints(
-                bodyA=self.robot_id,
-                bodyB=body_id,
-                distance=distance_limit,
-                physicsClientId=self.client_id,
-            )
-            for point in points:
-                robot_link = int(point[3])
-                if is_plane and robot_link in self._mounting_plane_ignored_link_ids:
-                    continue
-                for slot in self._clearance_link_id_to_slots.get(robot_link, ()):
-                    if is_plane and not self._plane_clearance_enabled[slot]:
-                        continue
-                    distances[slot] = min(distances[slot], float(point[8]))
-        return distances
+        return p.getMappedLinkDistances(
+            self.robot_id, self._obstacle_body_ids, self._clearance_link_id_to_slots,
+            distance_limit,
+            planeBody=self.mounting_plane_id if include_mounting_plane else None,
+            planeIgnoredLinks=self._mounting_plane_ignored_link_ids,
+            planeEnabled=self._plane_clearance_enabled,
+            physicsClientId=self.client_id,
+            prepared=getattr(self, '_process_mesh_plan', None) if include_mounting_plane else None,
+        )
 
     def _external_mesh_clearance(self, query_distance: float = 0.20) -> float:
-        """Return exact Bullet mesh clearance to external obstacle bodies.
+        """Return native convex-mesh clearance to external obstacle bodies.
 
         Envelope distances remain the policy's shape-independent OBB feature.
         This independent metric is used to verify whether a generated path
@@ -2616,6 +2576,7 @@ class ThesisHomotopyEnv(
 
     def _contract_info(self) -> dict[str, Any]:
         return {
+            "simulation_backend": "mujoco",
             "scene": self.contract.scene,
             "position_tolerance": self.position_tolerance,
             "orientation_tolerance": self.orientation_tolerance,
@@ -2643,6 +2604,8 @@ class ThesisHomotopyEnv(
                 layout.endswith("_path")
                 for layout in self.obstacle_layouts
             )),
+            "obstacle_shapes": tuple(self._obstacle_kind(i) for i in range(len(self.obstacle_positions))),
+            "shape_sampling_mode": getattr(self, "_episode_shape_sampling_mode", "configured_shapes"),
             "obstacle_positions": self.obstacle_positions.copy(),
             "obstacle_half_extents": self.obstacle_half_extents_all.copy(),
             "obstacle_quaternions": self.obstacle_quaternions.copy(),
@@ -2677,7 +2640,13 @@ class ThesisHomotopyEnv(
             "self_closest_pair": geometry.closest_pair,
         }
 
+    def render(self):
+        if self.render_mode == "rgb_array":
+            return p.renderFrame(physicsClientId=self.client_id)
+        if self.render_mode == "human":
+            p.isConnected(self.client_id)
+        return None
+
     def close(self) -> None:
         self.robot.envelope_model.close()
-        if p.isConnected(self.client_id):
-            p.disconnect(self.client_id)
+        p.disconnect(self.client_id)

@@ -1,0 +1,2 @@
+episodes,seed_start,seed_end,pose5_rate,safe_pose5_rate,collision_rate,self_collision_rate,mean_arrival_time_s,median_arrival_time_s,p95_arrival_time_s
+1000,41001,42000,1.000,0.999,0.001,0.001,8.5772,8.0,14.8

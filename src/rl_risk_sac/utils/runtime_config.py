@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from pathlib import Path
 from typing import Any, Mapping, TypeAlias
 
 Vector3: TypeAlias = tuple[float, float, float]
@@ -105,8 +104,3 @@ class RuntimeConfig:
                 envelopes=envelopes,
             ),
         )
-
-
-def resolve_robot_urdf(repo_root: Path, robot: RobotRuntimeConfig) -> Path:
-    path = Path(robot.urdf)
-    return path if path.is_absolute() else repo_root / path

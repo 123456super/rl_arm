@@ -1,0 +1,17 @@
+# Phase 2, after the single-moving-box probe. All obstacles remain boxes.
+# 20% static rehearsal, 80% moving scenes (one moving box plus 0-4 static boxes).
+# Within moving scenes total-count probabilities are 5/10/20/25/40 percent.
+includes:
+  - paper_s2_lstm_sweep_single.yaml
+thesis:
+  dynamic_endpoint_clearance_scope: current
+  hybrid_static_obstacle_count_probabilities:
+    1: 0.10
+    2: 0.20
+    3: 0.25
+    4: 0.40
+  scene_mixture:
+    s2:
+      static: 0.20
+      dynamic: 0.04
+      hybrid: 0.76

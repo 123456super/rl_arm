@@ -1,0 +1,700 @@
+                                                 Available online at www.sciencedirect.com
+
+
+                                                   Manufacturing Letters
+                                                    Manufacturing Letters 41 (2024) 1246–1256
+
+
+
+
+                52nd SME North American Manufacturing Research Conference (NAMRC 52, 2024)
+
+   Deep reinforcement learning based proactive dynamic obstacle avoidance
+                    for safe human-robot collaboration
+                                     Wanqing Xiaa,∗, Yuqian Lua , Weiliang Xua , Xun Xua
+                                        a The University of Auckland, 20 Symond Street, Auckland 1010, New Zealand
+
+
+
+
+Abstract
+Ensuring the health and safety of human operators is paramount in manufacturing, particularly in human-robot collaborative environments. In
+this paper, we present a deep reinforcement learning-based trajectory planning method for a robotic manipulator designed to avoid collisions with
+human body parts in real-time while achieving its goal. We modelled the human arm as a freely moving cylinder in 3D space and formulated
+the dynamic obstacle avoidance problem as a Markov decision process. The algorithm was tested in a simulated environment that closely mimics
+our laboratory environment, with the goal of training a deep reinforcement learning model for autonomous task completion. A composite reward
+function was developed to balance the effects of different environmental variables, and the soft-actor critic algorithm was employed. The trained
+model demonstrated a 93% success rate in avoiding dynamic obstacles while achieving its goals when tested on a generated data set.
+
+© 2024 The Authors. Published by ELSEVIER Ltd.
+This is an open access article under the CC BY-NC-ND license
+(http://creativecommons.org/licenses/by-nc-nd/4.0/)
+Peer-review under responsibility of the scientific committee of the NAMRI/SME.
+
+Keywords: Human-robot collaboration; Dynamic obstacle avoidance; Deep reinforcement learning; Reward engineering
+
+
+                                                                                 necessitates advancements in reliable 3D perception, high-level
+1. Introduction                                                                  planning, and sophisticated control within manufacturing sys-
+                                                                                 tems [14]. Specifically, for human-robot collaborative manip-
+    Robotic manipulators are increasingly becoming integral                      ulators, it is vital to have a dependable environment percep-
+components of the manufacturing industry worldwide, enhanc-                      tion system capable of detecting and locating the human body
+ing production efficiency and enabling the mass production of                    among other potential obstacles in the workspace. Additionally,
+products at more affordable prices. Research indicates that inte-                these manipulators must possess the decision-making capabil-
+grating the adaptability and flexibility of humans with the pre-                 ities required to complete tasks in constrained environments.
+cision and endurance of robots can result in a level of produc-                  In Fig 1, we showcase a human-robot collaborative assembly
+tivity that surpasses what could be achieved by either human or                  scenario set up in the Laboratory for Industry 4.0 Smart Manu-
+robotic systems alone [19]. To actualise cost-competitive man-                   facturing Systems (LISMS) at the University of Auckland. The
+ufacturing through human-robot collaboration, it is imperative                   UR5e robot featured in this scenario is outfitted with an RGB-
+to remove the physical barriers that currently separate humans                   depth (RGB-D) camera for environmental perception, a force
+and robots in future smart manufacturing environments. This                      and torque sensor, and a parallel gripper to facilitate task com-
+will facilitate closer interactions between humans and robots                    pletion and handover to the human operator. Importantly, the
+[24]. However, it is crucial that the safety of human operators                  UR5e robot is controlled by a desktop computer equipped with
+is not compromised in the pursuit of higher productivity. This                   a high-performance graphics card, necessary for running so-
+                                                                                 phisticated artificial intelligence control algorithms.
+ ∗ Corresponding author. Tel.: +64-0212993410
+
+   E-mail address: wxia612@aucklanduni.ac.nz (Wanqing Xia).
+
+2213-8463 © 2024 The Authors. Published by ELSEVIER Ltd.
+This is an open access article under the CC BY-NC-ND license
+(http://creativecommons.org/licenses/by-nc-nd/4.0/)
+Peer-review under responsibility of the scientific committee of the NAMRI/SME.
+                                        W. Xia, Y. Lu, W. Xu, X. Xu / Manufacturing Letters 41 (2024) 1246–1256                              1247
+
+                                                                                appropriate reward function is one of the main challenges in re-
+                                                                                inforcement learning [10]. The reward function serves as a com-
+                                                                                pass guiding the robotic agent through the intricate landscape of
+                                                                                possible actions towards the desired behaviour. A meticulously
+                                                                                crafted reward function can remarkably accelerate the learning
+                                                                                process, enabling robots to carry out tasks with high precision.
+                                                                                Another critical aspect of leveraging DRL in robotic trajec-
+                                                                                tory planning is the challenge of the simulation-to-real (sim-
+                                                                                to-real) transfer [11]. This involves bridging the gap between
+                                                                                the model’s performance in a controlled simulation and its ap-
+                                                                                plication in a real-world scenario–a leap that often presents sig-
+                                                                                nificant hurdles due to the unpredictable nature of real-world
+                                                                                dynamics. Efforts in this domain have concentrated on devel-
+                                                                                oping robust algorithms capable of generalising the training re-
+Figure 1. A human-robot collaborative assembly scenario in LISMS laboratory     ceived in simulation to operate seamlessly when deployed, thus
+                                                                                mitigating the risks and costs associated with direct real-world
+                                                                                training.
+    Currently, collision-free human-robot collaboration can be                      In our prior research, we demonstrated the efficacy of the
+facilitated using traditional trajectory planning algorithms sup-               Soft Actor-Critic (SAC) algorithm in the context of robotic
+plemented by a set of sensors. While a robot’s state is read-                   manipulator trajectory planning in scenarios devoid of moving
+ily accessible, sensors predominantly function to track human                   obstacles[32]. In the current study, we involve free-moving ob-
+movement. The robot modifies its behaviour in response to hu-                   stacles into the environment, addressing the challenge of proac-
+man actions based on its state–an approach referred to as re-                   tive trajectory planning through the application of the same al-
+active trajectory planning [9]. Due to its inherently responsive                gorithm. We propose a novel reward structure that effectively
+nature, the robot is frequently required to decelerate or, in some              directs the robot to achieve its target without collisions in an
+instances, halt to mitigate potential impacts when in proximity                 environment populated with dynamic obstacles. Additionally,
+to humans. Such systems, although simple to implement, en-                      we introduce a methodology that facilitates the transition from
+sure safety in human-robot interactions. Nonetheless, the intro-                simulation to real-world application, mitigating the sim-to-real
+duction of slowed movements and increased idle times for the                    transfer problem. This approach enables the safe training of
+robot can significantly diminish manufacturing efficiency. Ac-                  robot manipulators in simulated settings, safeguarding against
+cordingly, there is a compelling need for a trajectory planning                 potential damage to both the robot and human operators result-
+algorithm that preserves the safety of human-robot collabora-                   ing from unforeseen actions.
+tion without sacrificing operational efficiency.                                    The remainder of this paper is organised as follows: Section
+    To address this, a shift from reactive to proactive trajec-                 2 provides a review of literature pertinent to this study, Sec-
+tory planning is advocated. Proactive systems, taking into ac-                  tion 3 details the DRL algorithm and the specifics of our model
+count the dynamic nature of human movement throughout the                       design. Section 4 introduces our reward function design and its
+manufacturing process, can forecast an operator’s future ac-                    integration with the current algorithm. Experimental results and
+tions and delineate a collision-free path, thereby obviating the                associated discussions are presented in Section 5. Finally, Sec-
+need for the robot to decelerate or stop [13]. Traditional al-                  tion 6 summarises the conclusions of this work and proposes
+gorithms, which typically map a fixed global path from start                    directions for future research.
+to finish, lack the necessary adaptability to account for devia-
+tions in the human operator’s predicted actions. Recently, rein-
+forcement learning has gained traction as a robust approach in
+trajectory planning. By enabling robots to learn tasks through
+trial and error, it minimises the need for algorithmic redesign
+or fine-tuning across different environments [31]. Furthermore,
+reinforcement learning algorithms operate by assessing the cur-                 2. Related Work
+rent state of the system to generate subsequent actions. This
+negates the need for extensive prediction of human actions and                      Safety is the paramount concern in human-robot collabo-
+allows for local trajectory adjustments, aligning well with the                 rative manufacturing, necessitating contributions from multi-
+proactive planning requirements of human-robot collaborative                    ple domains including sensing technology, trajectory planning
+manufacturing.                                                                  algorithms, and robot control techniques. This section begins
+    Recent advancements in robotics have witnessed the increas-                 with a review of prior work pertinent to safety in human-
+ing incorporation of deep reinforcement learning (DRL) into                     robot collaboration with traditional methods. Subsequently, it
+the trajectory planning of robotic arms, signifying a paradigm                  delves into reinforcement learning algorithms and then explores
+shift in both the complexity of tasks that robots can perform                   collision-free trajectory planning based on reinforcement learn-
+and the efficiency with which they execute them. Designing an                   ing.
+1248                                    W. Xia, Y. Lu, W. Xu, X. Xu / Manufacturing Letters 41 (2024) 1246–1256
+
+2.1. Safe human-robot collaborative manufacturing with tradi-              ing particularly effective for large nonlinear policies like neural
+     tional methods                                                        networks. A3C, on the other hand, demonstrates the stabilising
+                                                                           influence of parallel actor-learners in training, facilitating the
+    Efficient and safe collaboration with robots has always been           successful implementation of neural network controllers. This
+a central research problem, captivating the interest of many in            method surpasses other algorithms in the Atari domain, notably
+the field. Various methods have been proposed to address this              requiring only half the training time. PPO addresses the com-
+challenge. For instance, the survey paper by Villani et al. [30]           plexities and instabilities of previous policy gradient methods
+offers an extensive review of human-robot collaboration in in-             by optimizing a novel objective function using stochastic gra-
+dustrial environments, highlighting safety, intuitive user inter-          dient ascent, offering practical solutions to problems inherent
+faces, and applications. It identifies key areas where HRC is              in earlier RL algorithms. However, on-policy algorithms have
+particularly beneficial, including handling, welding, assembly,            a limitation: the state, action, and reward information are dis-
+and the automotive industry.                                               carded after each training process, often necessitating a larger
+    Further advancing this field, Lasota et al. [12] proposed a            number of training examples compared to off-policy methods.
+framework for adaptive and risk-aware robot motion planning                    Off-policy methods leverage replay buffers during algorithm
+and control in close proximity HRC. This framework mod-                    training, storing information about actions, state changes, and
+els the uncertainty in human actions using the entropy rate                reward feedback for future use. This category includes Deep
+in a Markov Decision Process (MDP), integrating this model                 Q-Network (DQN) [21], Deep Deterministic Policy Gradient
+into simulations with human workers and robotic assistants.                (DDPG) [16], Normalized Advantage Functions (NAF) [7],
+Polverini et al. [22] introduced a novel approach for real-time            Soft Actor-Critic (SAC) [8], and Twin Delayed Deep Determin-
+collision avoidance in human-robot interaction, focusing on a              istic policy gradient (TD3) [6]. The DQN algorithm, a pioneer
+kinetostatic safety field that considers both the relative position        in applying deep learning models to control policies derived
+and velocity between a robot and a human. This method en-                  from high-dimensional sensory input, outperformed all previ-
+hances risk evaluation in close proximity interactions. In 2016,           ous methods on several games and even exceeded human expert
+Lo et al. [18] proposed virtual impedance control operating in a           performance in three. DDPG adapts the DQN concept to contin-
+risk space, accounting for potential collision points and adjust-          uous action domains and introduces an actor-critic framework
+ing the robot’s dynamics based on a risk function influenced by            using deep function approximators for policy learning in high-
+proximity to obstacles, including humans.                                  dimensional, continuous action spaces. NAF proposes a contin-
+    The integration of depth sensors into research, as discussed           uous variant of Q-learning, eliminating the need for a separate
+by Ragaglia et al. [23], has enabled the creation of a more com-           actor or policy function, resulting in a simpler, more sample-
+prehensive and accurate representation of the human worker’s               efficient algorithm, especially beneficial when using large neu-
+position and movements within a robotic workspace, thus en-                ral network function approximations. SAC integrates the con-
+hancing HRC safety and efficiency. Casalino et al. [1] intro-              cept of a maximum entropy framework, encouraging broader
+duced a proactive approach to robotic path planning in in-                 policy exploration and acquiring diverse behaviours, thus en-
+dustrial HRC scenarios, anticipating potential human activities            hancing learning efficiency and robustness. Lastly, TD3 tackles
+and adjusting the robot’s path in advance to minimise collision            the issue of overestimation bias in actor-critic methods by intro-
+risks. Finally, Rubagotti et al. [25] employed a Model Predic-             ducing clipped double Q-learning, which employs two critics
+tive Control (MPC) approach for robot motion control, opti-                (value functions) and adopts the lower value to reduce overesti-
+mally re-planning at each sampling time and considering a se-              mation. Furthermore, TD3’s delayed policy updates minimize
+quence of control moves within a given prediction horizon via              per-update errors and enhance performance, yielding a more
+numerical optimisation. These diverse approaches collectively              stable learning process.
+underscore the rapid evolution of HRC, emphasising safety and
+efficiency through innovative technological integration and an-            2.3. Trajectory planning with reinforcement learning
+ticipatory strategies.
+                                                                               In the field of manipulator trajectory planning and control, a
+2.2. Reinforcement learning algorithms                                     common environmental setup involves a fixed robotic manipu-
+                                                                           lator learning to reach a target position or pose amidst moving
+    The field of reinforcement learning has witnessed significant          obstacles. These research endeavours can be categorized based
+advancements owing to a variety of algorithms, each uniquely               on the moving degree of freedom (DoF) of the obstacles. In the
+addressing specific challenges and thereby propelling the evo-             simplest scenario, the obstacle is confined to move periodically
+lution of the discipline. These algorithms can be broadly clas-            along a linear track [26] [4]. The low DoF of the obstacle sim-
+sified into two main categories: off-policy and on-policy meth-            plifies the model, making it easier to train. In a more complex
+ods.                                                                       2D setting, obstacles can move across the tabletop [3]. Some
+    On-policy methods comprise strategies such as Trust Region             studies have elevated the obstacle to an aerial position, yet still
+Policy Optimization (TRPO) [27], Asynchronous Advantage                    restrict its movement to a planar domain [2] [5].
+Actor-Critic (A3C) [20], and Proximal Policy Optimization                      Our primary interest lies in scenarios where obstacles freely
+(PPO) [28]. TRPO introduces an approach for optimizing con-                move in a 3D space, a setting that closely mirrors the actual
+trol policies with a guaranteed monotonic improvement, prov-               work environment in HRC. Zindler et al. developed a dynamic
+                                          W. Xia, Y. Lu, W. Xu, X. Xu / Manufacturing Letters 41 (2024) 1246–1256                                    1249
+
+obstacle avoidance system using Deep Reinforcement Learn-                         from a state s and following a policy π, is given as:
+ing (DRL), adapting a robot’s planned trajectory in real-time
+to circumvent dynamic obstacles [33]. They devised a multi-
+component reward function, each part targeting a specific de-
+                                                                                                                   T                     
+                                                                                                                   X                   
+sired behaviour. Li et al. introduced a hybrid approach that com-                                     J(π) = Eπ  γ(i−t) Ri |S t = s           (2)
+bines RL with the Artificial Potential Field (APF) method, sur-                                                      i=t
+mounting the traditional APF’s limitations in effectively avoid-
+ing both dynamic and static obstacles near targets [15]. In an-
+other notable study, Liu et al. proposed the Intrinsic Reward-                        In this study, our goal is to train the UR5e manipulator
+DDPG method. They tackled the issue of static reward func-                        and let it learn to reach a goal pose in the 3D space au-
+tions in training, proposing a reward system comprising both                      tonomously by planning and executing a collision-free trajec-
+extrinsic and intrinsic rewards. The intrinsic reward function’s                  tory. The origin of the world frame is set at the bottom cen-
+parameters are updated through policy gradients to maximize                       ter of the UR5e manipulator, where the positive X, Y, and
+the expected accumulated fitness [17].                                            Z axis points toward the human operator, to the right-hand
+                                                                                  side of the human, and to the ceiling, respectively (The po-
+                                                                                  sition of manipulator and human as shown in Fig 1. We use
+                                                                                  Pe = pe , ϕe T ∈ C6 to represent the end-effector’s pose, where
+                                                                                               
+3. Problem Definition
+                                                                                  pe being the three-dimensional position and ϕe being the Eu-
+                                                                                  ler angle rotation in the Cartesian space related to the world
+    In this section, we define the problem of collision-free tra-
+                                                                                  frame, Fig 2(a). The joint angles Θ = (θ1 , θ2 , θ3 , θ4 , θ5 , θ6 ) de-
+jectory planning within the framework of a Markov Decision
+                                                                                  notes the angle of each robot joint in radians. Thus, we can
+Process (MDP) and elucidate its relationship with deep rein-
+                                                                                  calculate the pose of the end-effector Pe at any given time t us-
+forcement learning methodologies. Specifically, the Soft Actor-
+                                                                                  ing forward kinematics: Pt = Forward Kinematics (Θ). Simi-
+Critic (SAC) algorithm is adopted to address this problem. We
+                                                                                  lar with the end-effector pose Pe , the goal pose can be defined
+delve into the mechanics of the SAC algorithm, detailing its                                h       iT
+application to our problem and discussing its efficacy in facili-                 as Pg = pg , ϕg ∈ C6 ,related to the world frame, shown in
+tating efficient learning for our model. At the end, we introduce                 Fig 2(c). To move the manipulator to achieve the desired pose,
+our proposed framework for transferring the learned safe trajec-                  the rotation of each robot joint needs to be controlled. Thus, our
+tory planning model from simulated environment to real world.                     action space is defined as the change in angular position of each
+                                                                                  joint A = ∆Θ = (∆θ1 , ∆θ2 , ∆θ3 , ∆θ4 , ∆θ5 , ∆θ6 ). The next joint
+                                                                                  angles can be found by θt+1 = θt + ∆θ.
+3.1. Markov decision process                                                          To ensure dynamic obstacle avoidance without collision, it
+                                                                                  is imperative to monitor and observe the obstacle’s state con-
+    Markov decision process is a mathematical framework for                       tinuously. In our research, the premise is that all objects within
+modelling decision-making in a partially controllable environ-                    the workbench area remain static except for the human opera-
+ment. MDP is used to find policies that specify the best ac-                      tor’s arm, which is the sole dynamic obstacle. Positioned on the
+tion to take in a given state to maximise the long-term reward.                   opposite side of the human operator, the robot’s domain is such
+It is the fundamental concept in reinforcement learning and                       that only the operator’s hands and forearms intersect with the
+is widely used for solving various problems in fields such as                     manipulator’s operational zone. This allows for a simplification
+robotics, economics, manufacturing, and artificial intelligence                   in our model, where the operator’s hand and forearm are rep-
+[29]. A MDP can be defined by a tuple < S, A, R, P, γ >, which                    resented as a cylindrical dynamic obstacle. The dimensions of
+consists of a state set S, an action set A, a reward function                     this cylinder—10 cm in diameter and 40 cm in length—mirror
+R(st , at ), a state transition function P(st+1 | st , at ), and the dis-         the approximate size of an adult’s arm, shown in Fig 2(b). For
+count factor γ. An agent’s behaviour is defined by a policy, π,                   locating this obstacle within three-dimensional space, we define
+which maps states to a probability distribution over the actions                  its 6D pose as Po = po , ϕo T , where po and ϕo are the relative
+                                                                                                              
+π : S → P(A). The return from a state is defined as the sum of                    position and rotation of the obstacle’s center of mass related
+discounted future rewards:                                                        to the world frame. Proactive trajectory planning requires not
+                                                                                  only the current position but also a prediction of the obstacle’s
+                               T
+                                                                                  future state. Therefore, our model incorporates both the posi-
+                                                                                  tional data and the velocity of the obstacle, the latter denoted as
+                               X
+                        Rt =         γ(i−t) r(si , ai )                  (1)
+                               i=t
+                                                                                  Vo = [vo , ωo ]T , represents the linear and angular velocity of
+                                                                                  the obstacle’s center of mass related to the origin.
+                                                                                      When transitioning from a theoretical model to practical ap-
+    The goal of RL is to learn an optimal policy that instructs                   plications, we must establish two critical assumptions. The first
+the agent on the best action to take in each state to maximise                    is that the position and velocity of the obstacle can be mea-
+its long-term reward. The objective function J is often used                      sured with high accuracy by the sensing apparatus. The second
+to denote the performance of a policy in RL. It refers to the                     assumption stipulates that the acceleration of the obstacle re-
+expected cumulative reward that an agent would receive starting                   mains relatively consistent between consecutive measurements;
+1250                                            W. Xia, Y. Lu, W. Xu, X. Xu / Manufacturing Letters 41 (2024) 1246–1256
+
+
+
+
+Figure 2. Graph illustration of the robot, moving obstacle and target (a) Robot links that may collide with other objects and the end-effector pose; (b) human forearm
+and hand modelled as a cylindrical obstacle (c) Target pose.
+
+
+significant deviations would render the prediction of the obsta-
+                                                                                                          Table 1. Details of the state variables.
+cle’s future state unreliable. These assumptions are crucial for
+the practical deployment of our model, ensuring that the robot                                            Symbol              Description
+can effectively forecast and navigate around the moving obsta-                                              Pe           xe , ye , ze , αe , βe , γe
+cle presented by the operator’s arm.                                                                        Θ            θ1 , θ2 , θ3 , θ4 , θ5 , θ6
+   After establishing the dynamic obstacle’s position and ve-                                               Pg           xg , yg , zg , αg , βg , γg
+locity, the robot still lacks sufficient information for collision-                                         Po           xo , yo , zo , αo , βo , γo
+free trajectory planning. This shortfall arises because static ob-                                          Vo          v x , vy , vz , ωα , ωβ , ωγ
+jects within the environment, such as the workbench, have not                                               D               d1 , d2 , d3 , d4 , d5
+yet been factored into the planning process. To address this, we
+also provide the robot with the distances from each manipula-
+tor link to the surrounding static objects as known parameters.                      the algorithm must anticipate future obstacle states and formu-
+This additional information equips the robot’s learning model                        late trajectory plans accordingly.
+with the capability to avoid collisions with both static and dy-
+namic obstacles, as well as with its own links. As illustrated
+                                                                                     3.2. Soft actor-critic
+in Fig 2(a), the first link of the robot (the shoulder link) is sta-
+tionary. Therefore, it is unnecessary to account for its distance
+                                                                                        The Soft Actor-Critic algorithm is a state-of-the-art deep re-
+to obstacles, and our considerations are confined to the remain-
+                                                                                     inforcement learning algorithm that optimises a stochastic pol-
+ing five links. The distances for these links are represented as
+                                                                                     icy in an off-policy way, while taking into account the entropy
+D = (d1 , d2 , d3 , d4 , d5 ), represents the smallest Euclidean dis-
+                                                                                     of the policy to encourage exploration [8]. SAC consist of two
+tance between any point on the obstacle and link 1-5, respec-
+                                                                                     main components: an actor learns to map states to actions, and
+tively.
+                                                                                     a critic learns to evaluate the selected actions by estimating the
+   In summation, our model accounts for a state vector com-
+                                                                                     Q-value, which represents the expected return after taking an
+posed of 35 variables, which includes the end-effector pose,
+                                                                                     action in a given state and thereafter following a certain policy.
+robot joint angles, goal pose, obstacle pose, obstacle velocity,
+                                                                                        SAC introduces the concept of ”soft” policy iteration, where
+and the distances of links to potential collision objects, denoted
+                                                                                     the policy is not only evaluated and improved based on the ex-
+as S =< Pe , Θ, Pg , Po , Vo , D >. The significance of each sym-
+                                                                                     pected return but also on the entropy of the policy. Entropy is
+bol within this state vector is delineated in Table 1. The proac-
+                                                                                     a measure from information theory that quantifies the amount
+tive nature of our algorithm is further evidenced by its con-
+                                                                                     of randomness in the policy. A higher entropy means more
+sideration of state space variables, denoted as Po , Vo , and D.
+                                                                                     exploration, as the policy is more random and thus tries out
+These variables are contingent upon the present state of obsta-
+                                                                                     a wider range of actions. This is particularly useful in envi-
+cles. However, given the dynamic nature of the environment,
+                                                                                     ronments with many local optima to prevent premature con-
+                                        W. Xia, Y. Lu, W. Xu, X. Xu / Manufacturing Letters 41 (2024) 1246–1256                               1251
+
+                                                                                While simulation offers a safe, controllable, and cost-effective
+                                                                                training ground, discrepancies between the simulation and real-
+                                                                                world scenarios—collectively known as the ”reality gap”—-can
+                                                                                severely hinder the performance and reliability of a robot when
+                                                                                executing tasks such as obstacle avoidance. The reality gap en-
+                                                                                compasses differences in dynamics, perception, and environ-
+                                                                                mental interactions between the simulated and physical worlds.
+                                                                                    In our study, we propose a dual approach to minimise the
+                                                                                reality gap: through meticulous system identification and the
+                                                                                implementation of precision position commanding. In the sys-
+                                                                                tem identification process, we construct a detailed model of the
+                                                                                actual environment, which encompasses both the UR5e robot
+                                                                                and the workbench. For the simulated counterpart, we employ
+                                                                                the exact official Unified Robot Description Format (URDF)
+                                                                                file used by the real robot to enhance the fidelity of the simula-
+                                                                                tion. This file accurately specifies the physical parameters of the
+                                                                                robotic arm, including the maximum speed, maximum acceler-
+Figure 3. The network and environment interaction structure of the SAC algo-    ation, and rotational limits of each joint, as well as the momen-
+rithm
+                                                                                tum and center of mass for each link. This careful calibration of
+                                                                                simulation parameters to mirror real-world conditions serves to
+vergence to suboptimal policies. To address the overestima-                     significantly bridge the reality gap.
+tion bias of Q-values in actor-critic methods, SAC uses two Q-                      In addition to system identification, we introduce precision
+networks and takes the minimum of their estimated Q-values to                   position commanding as a method to exert direct control over
+reduce overoptimistic value estimates. In addition to the twin                  the robot’s joint positions, instead of using joint velocity or
+Q-networks, SAC also includes a separate value network that                     torque control. Given that simulations can only approximate
+estimates the value of a state. The value function is trained to                physical properties such as friction, mass, and inertia, torque
+minimise the mean-squared error between its predictions and                     or speed control could result in imprecise outcomes. By con-
+the target values, which are computed using the minimum Q-                      trast, our model exerts direct control over the angular displace-
+value from the twin Q-networks adjusted by the entropy term.                    ment of each joint. Coupled with the insights gained from sys-
+The details of SAC algorithm is shown in Fig 3                                  tem identification, this approach ensures that the robot’s state
+    Given the distinctive advantages over other Deep Reinforce-                 post-execution aligns precisely with real-world behaviour. Fig-
+ment Learning algorithms, we selected the Soft Actor-Critic                     ure 4 illustrates our training and deployment framework, high-
+algorithm to train our model. The first advantage is its ro-                    lighting the strategies we employ to minimise the reality gap.
+bust stability. SAC models are tempered by an entropy regu-                     The selection of PyBullet as our physics engine stems from
+larization term throughout the training process, promoting ex-                  its seamless integration with Python, our primary programming
+tensive exploration of the state space. This results in a stable                language within the development environment. This compati-
+and robust model–an essential quality for ensuring safety in                    bility facilitates smoother integration and implementation pro-
+human-robot collaborative manufacturing. The second advan-                      cesses. Practically speaking, PyBullet enables us to import the
+tage is sample efficiency. As an off-policy algorithm, SAC cap-                 official URDF file directly, thereby enabling the construction of
+italises on historical data collected from previous environmen-                 a simulated robot with identical physical properties to its real-
+tal interactions. This attribute is particularly beneficial for our             world counterpart.
+application, as the exploration space for a 6-DOF robot is ex-
+pansive, and efficiently navigating this space is crucial for ef-
+fective learning. Lastly, SAC demonstrates exceptional perfor-
+mance within environments characterised by continuous action                    4. Reward Function Design
+spaces. This aligns perfectly with our specific setting, which in-
+volves a six-joint robot navigating around dynamic obstacles.                      The cornerstone of our study lies in the innovative design of
+The synergy between SAC’s capabilities and our environment’s                    the reward function. While prior research has explored the train-
+demands suggests that the SAC algorithm is ideally suited to                    ing of robotic manipulators using RL and DRL, to our knowl-
+our study’s requirements.                                                       edge, our approach is the first to tackle the challenge of avoid-
+                                                                                ing dynamically moving obstacles in a 3D space solely through
+3.3. Sim-to-real transfer                                                       DRL, without relying on supplementary algorithms such as the
+                                                                                potential field method. Our distinctive reward design is instru-
+   A pivotal challenge in deploying deep reinforcement learn-                   mental in directing the model to accomplish its objectives using
+ing algorithms is the sim-to-real transfer, also known as do-                   a vanilla DRL algorithm. This not only simplifies the learning
+main adaptation. This entails the successful migration of a                     process but also facilitates the transferability of our method to
+policy trained in a simulated environment to the real world.                    different robotic platforms and environments.
+1252                                         W. Xia, Y. Lu, W. Xu, X. Xu / Manufacturing Letters 41 (2024) 1246–1256
+
+                                                                                                     r p = Positional distance × (-70)               (6)
+
+
+                                                                                     Rotational Reward rr : Encourages the correct orientation
+                                                                                of the end-effector, aligning it with the desired goal orienta-
+                                                                                tion. Since the the end-effector and target rotation in the model
+                                                                                states are in Euler angle format, we need first to convert them
+                                                                                to quaternions: (αe , βe , γe ) → (ie , je , ke , we ), (αg , βg , γg ) →
+                                                                                (ig , jg , kg , wg ). Then the rotational reward is calculated by the
+                                                                                smallest distance between two quaternions with a scale of -30,
+                                                                                given in Eqn (7)(8).
+
+                                                                                                                                                
+                                                                                  Rotational distance = 2 × arccos ie ig + je jg + ke kg + we wg
+                                                                                                                                                (7)
+Figure 4. The framework for training and deploying the DRL model, minimises
+the reality gap.
+                                                                                                     rr = Rotational distance × (-30)                (8)
+
+    Our goal is to navigate the robot’s end-effector from an ini-
+tial pose Pe to a target pose Pg , controlling the joint angles Θ                  Distance Reward rd : Penalises moving towards the obstacle,
+without any collision with free-moving obstacles. To this end,                  ensuring safe distance while moving. For every moveable link
+our reward function is composed of five components:                             on the robot, it is penalised for moving closer to the obstacle
+    Collision Reward rc : Penalises the robot if the end-effector               and rewarded for moving away from the obstacle when the link
+collides with anything, ensuring safe manoeuvring. The algo-                    distance is smaller than 0.2 meters. If the link distance is bigger
+rithm determines Whether a collision occurred based on the                      than 0.2 meters, it is considered safe and the reward is 0.
+distances between robot links and other objects D. If any of
+these values is equal to or smaller than zero, it indicates the ma-                            5 (
+                                                                                               X   weight × ∆distance if distance < 0.2
+nipulator collides, the training episode immediately stops and                          rd =                 i             i               i
+                                                                                                                                                     (9)
+penalises the model with a -500 reward. Equation for collision                                        0                        otherwise
+                                                                                               n=1
+reward is given in Eqn (3).
+
+                                                                                    The weight of each link in the distance reward is different in
+                           
+                           ≻500
+                                       if collision                            our work, determined by the total link distance reward weight
+                      rc = 
+                           
+                                                                       (3)      and each link’s physical weight. From link 1 to link 5, their
+                           0
+                                       otherwise
+                                                                                physical weights are approximately 8, 2.4, 1.2, 1.2, 0.2 Kilo-
+                                                                                grams. The total link distance reward weight is set to 50, and
+    Success Reward r s : Rewards the robot for successfully                     the detailed reward weight for each link is given in Eqn (10).
+reaching the target pose, reinforcing the completion of the task.               It needs to be noticed that the link weights are set to encourage
+If the manipulator successfully reaches the target, the training                the algorithm to optimize for energy efficiency by preferring
+episode also immediately stops and rewards the model with a                     movements that involve lighter links over heavier ones, when-
+200 reward, given in Eqn (4).                                                   ever possible. They do not perfectly reflect the true dynamics of
+                                                                                the robotic arm.
+                             
+                             200 if success
+                             
+                        rs = 
+                             
+                                                                       (4)
+                             0
+                                 otherwise                                                                link physical weights
+                                                                                               weighti = P                          × 50
+                                                                                                             link physical weights                  (10)
+                                                                                                       = [30.77, 9.23, 4.62, 4.62, 0.77]
+    Positional Reward r p : Provides incremental feedback based
+on the proximity of the end-effector’s current position pe to the
+goal position pg , guiding the trajectory. The positional reward                   In our reinforcement learning model, we tuned the reward
+is calculated by the Euclidean distance between two points with                 weights for positional and rotational distance through a system-
+a scale of -70, given in Eqn (5)(6).                                            atic trial-and-error process. We initially set these weights to a
+                                                                                total of -100. This baseline allowed us to adjust the weights
+                             q                                                  for collision and success in subsequent trials. Determining
+  Positional distance =          (xe ≻ xg )2 + (ye ≻ yg )2 + (ze ≻ zg )2        the optimal balance between positional and rotational rewards
+                                                                        (5)     was challenging, as it influences whether the model prioritizes
+                                          W. Xia, Y. Lu, W. Xu, X. Xu / Manufacturing Letters 41 (2024) 1246–1256                             1253
+
+                                                                                  Algorithm 1 Compute Reward
+                                                                                   1: for each step in episode do
+                                                                                   2:     if step is 0 then
+                                                                                   3:          previous dist ← 0
+                                                                                   4:         reward ← 0
+                                                                                   5:     end if
+                                                                                   6:     if collision then
+                                                                                   7:         return collision weight
+                                                                                   8:     end if
+                                                                                   9:     if success then
+                                                                                  10:         return success weight
+                                                                                  11:     end if
+                                                                                  12:     link dist ← get current link dist
+                                                                                  13:     ∆link dist ← link dist − previous dist
+                                                                                  14:     previous dist ← link dist
+                                                                                  15:     pos dist ← calc pos dist(current pose, target pose)
+Figure 5. Nine reward curves for different combinations of positional and rota-   16:     rot dist ← calc rot dist(current pose, target pose)
+tional reward weight.
+                                                                                  17:     reward ← reward + positional weight · pos dist
+                                                                                  18:     reward ← reward + rotational weight · rot dist
+achieving target positions or rotations. We designed an exper-                    19:     for each ∆disti in ∆link dist do
+iment with nine different weight scenarios, varying positional                    20:         if ∆disti < 0.2 then
+rewards from -10 to -90, while keeping other parameters con-                      21:              reward ← reward + link dist weighti · ∆disti
+stant. After training each scenario for one million episodes, we                  22:         end if
+illustrated the resulting reward curves in Figure 5, where each                   23:     end for
+curve correlates with a distinct weight setting. For example, the                 24: end for
+line labeled ”T:-20, O:-80” represents the scenario with a posi-                  25: return reward
+tional weight of -20 and a rotational weight of -80. Our analysis
+indicated that a positional reward weight of -70 and a rotational
+weight of -30 yielded the most balanced and effective learning                    Renowned for its effectiveness in simulations, robotics, and ma-
+outcomes.                                                                         chine learning, PyBullet enabled a training environment that
+    Setting the weights for collision and success was less com-                   surpassed the limitations of real-world settings. This approach
+plex. Based on the total weight of -100 for positional and ro-                    not only sped up the training process but also prevented poten-
+tational distances, we selected -500 for collision and +200 for                   tial harm to both the robot and humans from unexpected move-
+success after simple preliminary testing. The final hyperparam-                   ments during training.
+eter, the total link distance weight, affects the manipulator’s be-                   Fig 6 visualises our simulation setup. It features the UR5e
+haviour regarding obstacles. A weight that is too high results                    robot positioned on a linear track installed on the workbench.
+in excessive avoidance behaviour, preventing the manipulator                      While the track enhances the robot’s operational range, it was
+from reaching its target pose. Conversely, a weight that is too                   not employed in this study. Our setup includes a multicoloured
+low increases the risk of collision. After further experimenta-                   cube, serving as a visual guide for the target pose. The smaller,
+tion, we determined that a weight of 50 struck the right balance.                 transparent cuboid below represents the target position sam-
+To provide a clear understanding of our approach, we have out-                    pling area. Arrows at the top left corner indicate the range for
+lined the reward calculation process in the accompanying pseu-                    sampling target rotations, with the robot’s end-effector designed
+docode Algorithm 1.                                                               to avoid pointing upwards or backward, aligning with practi-
+                                                                                  cal constraints in real-world robot grasping. When the robot is
+                                                                                  reaching for the target pose, we consider the action successful
+5. Experiment                                                                     when the positional distance is within 3cm and the rotational
+                                                                                  distance is within 5 degrees. The yellow cylinder in the simula-
+   In this section, we begin by detailing our experiment setup                    tion represents the moving obstacle, symbolising a human hand
+in a simulated environment, outlining our model’s training and                    and forearm; its darker end represents the hand, and the lighter
+testing procedures. Subsequent analysis of the training results                   end, the elbow. The larger transparent cuboid above delineates
+and test data set will follow, proofing the performance of our                    the moving obstacle’s sampling range.
+method.                                                                               Each episode begins with a randomly selected target posi-
+                                                                                  tion and rotation. The starting and ending poses for the obstacle
+5.1. Training and testing setup                                                   are also randomly chosen. Throughout the episode, this obsta-
+                                                                                  cle moves and rotates at a constant speed from its starting to
+   In our SAC algorithm training, PyBullet was key in cre-                        end position over two seconds, then remains stationary. Train-
+ating a simulated environment mirroring our robotic setup.                        ing examples are generated through direct interaction between
+1254                                            W. Xia, Y. Lu, W. Xu, X. Xu / Manufacturing Letters 41 (2024) 1246–1256
+
+                                                                                   self. This leads to a short mean episode length and a consistent
+                                                                                   success rate of zero. However, after approximately 300 valida-
+                                                                                   tion points, there is a notable shift: the reward drops, and the
+                                                                                   mean episode length jumps to around 80 steps. This suggests
+                                                                                   the robot has started to learn collision avoidance, though it has
+                                                                                   not yet mastered reaching its goal. As training progresses, the
+                                                                                   mean reward gradually improves, eventually stabilising at about
+                                                                                   -80. Correspondingly, the mean episode length decreases and
+                                                                                   levels out at around 10 steps. The success rate also shows sig-
+                                                                                   nificant improvement, rising from zero and stabilising above
+                                                                                   90%. This progression indicates that the robot is not only learn-
+                                                                                   ing to achieve its target but is also becoming more efficient in
+                                                                                   doing so, minimising the time taken to complete tasks.
+                                                                                       Even though we have validation episodes during the train-
+                                                                                   ing, the size of it is limited to 100, and the goal position and
+                                                                                   orientation are totally random. It cannot represent the real per-
+       Figure 6. Our simulation setup, target and obstacle sampling range
+                                                                                   formance of our trained model. In response, we devised a test
+                                                                                   set to evaluate the trained model. As shown in Fig 6, the tar-
+                                                                                   get position is sampled within a cuboid area with 1.0m, 0.45m,
+                   Table 2. List of training hyperparameters.                      and 0.2m in length, width, and height, respectively. We used a
+                                                                                   uniform sampling strategy wherein a target position is sampled
+                    Hyperparameter              Value                              every 0.05m within the goal area, and for each of these target
+                        Episodes               4000000                             positions, five random orientations are sampled. This method-
+                    Steps per Episode            100                               ology resulted in a total of 5250 points (10 × 21 × 5 × 5 = 5250)
+                       Buffer Size            10000000                             within our test set. Upon evaluation of our trained model against
+                      Learning Rate             0.0001                             this test set, we secured a success rate of 92.97%. We prioritize
+                         Gamma                   0.95                              the success rate as the primary performance metric based on
+                       Batch Size                256                               its ability to offer a clear and intuitive measure of effectiveness
+                                                                                   across a large number of testing episodes. While metrics like
+                                                                                   minimum distance to obstacles and episode completion time do
+the robot and the environment. At each step of this interaction,                   provide meaningful insights on a per-episode level, their value
+the robot executes actions, consequently inducing changes in                       diminishes when averaged over a substantial volume of testing
+the environment’s state. The volume of our training data hinges                    episodes. This is because averaging these metrics can obscure
+on two primary factors: the number of episodes and the num-                        important nuances and variations in performance that are essen-
+ber of steps per episode. We chose a significantly large number                    tial for a comprehensive evaluation of safety and effectiveness.
+for the training episodes to encompass all possible positions of                   For instance, outliers in minimum distance or completion time
+the human arm during interaction with the manipulator in the                       can significantly affect their average values, potentially leading
+large operational 3D space. This extensive coverage is criti-                      to misleading interpretations of the algorithm’s overall perfor-
+cal for preparing our model to handle a diverse array of real-                     mance.
+world scenarios. Thereby fostering robustness, adaptability and                        Although our model has been tested using a generated test
+generalizability to a broad spectrum of human-arm and robotic-                     dataset, we cannot conclusively assert that it has effectively
+manipulator coexistence scenarios. Additional hyperparameters                      learned obstacle avoidance. This uncertainty arises because the
+fine-tuned to optimise training results are detailed in Table 2.                   model achieved a 93% success rate, yet the obstacles’ starting
+                                                                                   and ending positions were randomly generated. Consequently,
+5.2. Model validation and test result                                              it is plausible that the model’s success was due to chance rather
+                                                                                   than genuine learning. To address this, we trained an additional
+   During the training process, it’s crucial to periodically vali-                 model in an environment without obstacles (red dash lines in
+date the model and save it if it surpasses previous performance                    Fig 8) and subsequently tested it on the same dataset. We com-
+levels. As outlined in Table 2, the training encompasses 4 mil-                    pared the end-effector trajectories from both models in the same
+lion episodes. We validate the model after every 1,000 training                    test scenario, alongside the obstacle’s trajectory, as illustrated in
+episodes using a 100-episode validation set, resulting in 4,000                    Fig 8. This comparison distinctly demonstrates that the model
+data points. The model is saved when it achieves a higher suc-                     trained with dynamic obstacle avoidance consistently maintains
+cess rate than before. In Fig 7, we display the mean reward,                       a safe distance from a moving obstacle, whereas the model lack-
+mean episode length, and success rate for these 4,000 data                         ing this training collided with the obstacle
+points.
+   Initially, the mean reward hovers around -700, indicating
+frequent collisions by the robot with either the obstacle or it-
+                                        W. Xia, Y. Lu, W. Xu, X. Xu / Manufacturing Letters 41 (2024) 1246–1256                                             1255
+
+
+
+
+                     Figure 7. Model validation mean results for 100 episodes (a) Mean reward; (b) Mean episode length; (c) Success rate.
+
+
+                                                                                 the robot’s links through feedback from the robot’s status sys-
+                                                                                 tems. By integrating these two data sources, we will be able to
+                                                                                 calculate the distances between each robot link and the human
+                                                                                 arm with high precision.
+                                                                                    In conclusion, this study not only addresses a critical need
+                                                                                 in the realm of human-robot collaboration but also lays the
+                                                                                 groundwork for future advancements in robotics and automated
+                                                                                 systems, emphasizing safety, efficiency, and adaptability.
+
+                                                                                 References
+
+                                                                                 [1] Casalino, A., Bazzi, D., Zanchettin, A.M., Rocco, P., 2019. Optimal proac-
+                                                                                     tive path planning for collaborative robots in industrial contexts, in: 2019
+                                                                                     International Conference on Robotics and Automation (ICRA), IEEE. pp.
+                                                                                     6540–6546.
+                                                                                 [2] Chen, L., Jiang, Z., Cheng, L., Knoll, A.C., Zhou, M., 2022a. Deep rein-
+                                                                                     forcement learning based trajectory planning under uncertain constraints.
+                                                                                     Frontiers in Neurorobotics 16, 883562.
+                                                                                 [3] Chen, P., Pei, J., Lu, W., Li, M., 2022b. A deep reinforcement learning
+                                                                                     based method for real-time path planning and dynamic obstacle avoidance.
+                                                                                     Neurocomputing 497, 64–75.
+                                                                                 [4] Cheng, X., Liu, S., 2022. Dynamic obstacle avoidance algorithm for robot
+Figure 8. The robot end-effector trajectory obtained from two models on the
+                                                                                     arm based on deep reinforcement learning, in: 2022 IEEE 11th Data Driven
+same testing case. Yellow: The moving trajectory of the obstacle. Blue: The
+                                                                                     Control and Learning Systems Conference (DDCLS), IEEE. pp. 1136–
+waypoints generated by the model trained with moving obstacles. Red: The
+                                                                                     1141.
+waypoints generated by the model trained without obstacles.
+                                                                                 [5] El-Shamouty, M., Wu, X., Yang, S., Albus, M., Huber, M.F., 2020. To-
+                                                                                     wards safe human-robot collaboration using deep reinforcement learn-
+                                                                                     ing, in: 2020 IEEE international conference on robotics and automation
+6. Conclusion and Future Work                                                        (ICRA), IEEE. pp. 4899–4905.
+                                                                                 [6] Fujimoto, S., Hoof, H., Meger, D., 2018. Addressing function approxima-
+                                                                                     tion error in actor-critic methods, in: International conference on machine
+    This research presents a significant advancement in the field
+                                                                                     learning, PMLR. pp. 1587–1596.
+of human-robot collaboration, offering a novel deep reinforce-                   [7] Gu, S., Lillicrap, T., Sutskever, I., Levine, S., 2016. Continuous deep q-
+ment learning-based approach for dynamic obstacle avoidance.                         learning with model-based acceleration, in: International conference on
+The use of the SAC algorithm, combined with a well-crafted re-                       machine learning, PMLR. pp. 2829–2838.
+ward function, has proven effective in enabling a robotic manip-                 [8] Haarnoja, T., Zhou, A., Abbeel, P., Levine, S., 2018. Soft actor-critic: Off-
+                                                                                     policy maximum entropy deep reinforcement learning with a stochastic ac-
+ulator to navigate around moving human obstacles safely and
+                                                                                     tor, in: International conference on machine learning, PMLR. pp. 1861–
+efficiently.                                                                         1870.
+    As we look to the future, we plan to finish the real-world                   [9] Haddadin, S., Urbanek, H., Parusel, S., Burschka, D., Roßmann, J., Albu-
+experiment of our proposed system as shown in Fig 4. Our                             Schäffer, A., Hirzinger, G., 2010. Real-time reactive motion genera-
+strategy involves utilizing open-source human skeleton mo-                           tion based on variable attractor dynamics and shaped velocities, in: 2010
+                                                                                     IEEE/RSJ International Conference on Intelligent Robots and Systems,
+tion recognition algorithms to process the data captured by the
+                                                                                     IEEE. pp. 3109–3116.
+RGB-D camera. This will allow us to extract detailed skeletal                   [10] Hadfield-Menell, D., Milli, S., Abbeel, P., Russell, S.J., Dragan, A., 2017.
+motion, including the precise movements and positioning of the                       Inverse reward design. Advances in neural information processing systems
+human forearm. Concurrently, we can obtain real-time poses of                        30.
+ 1256                                              W. Xia, Y. Lu, W. Xu, X. Xu / Manufacturing Letters 41 (2024) 1246–1256
+
+[11] Ibarz, J., Tan, J., Finn, C., Kalakrishnan, M., Pastor, P., Levine, S., 2021.          International Conference on Mechatronics and Robotics Engineering, pp.
+     How to train your robot with deep reinforcement learning: lessons we have              102–106.
+     learned. The International Journal of Robotics Research 40, 698–721.              [32] Xia, W., Lu, Y., Xu, X., 2023. Application and evaluation of soft-actor
+[12] Lasota, P., Nikolaidis, S., Shah, J., 2013. Developing an adaptive robotic             critic reinforcement learning in constrained trajectory planning for 6dof
+     assistant for close proximity human-robot collaboration in space. AIAA                 robotic manipulators, in: 2023 29th International Conference on Mecha-
+     Infotech at Aerospace (I at A) Conference doi:10.2514/6.2013-4806.                     tronics and Machine Vision in Practice (M2VIP), IEEE. pp. 1–6.
+[13] Lasota, P.A., Shah, J.A., 2015. Analyzing the effects of human-aware mo-          [33] Zindler, F., Lucchi, M., Wohlhart, L., Pichler, H., Hofbaur, M., 2022. To-
+     tion planning on close-proximity human–robot collaboration. Human fac-                 wards dynamic obstacle avoidance for robot manipulators with deep re-
+     tors 57, 21–33.                                                                        inforcement learning, in: International Conference on Robotics in Alpe-
+[14] Lee, Y., Hu, E.S., Lim, J.J., 2021. Ikea furniture assembly environment                Adria Danube Region, Springer. pp. 89–96.
+     for long-horizon complex manipulation tasks, in: 2021 ieee international
+     conference on robotics and automation (icra), IEEE. pp. 6343–6349.
+[15] Li, H., Gong, D., Yu, J., 2021. An obstacles avoidance method for serial
+     manipulator based on reinforcement learning and artificial potential field.
+     International Journal of Intelligent Robotics and Applications 5, 186–202.
+[16] Lillicrap, T.P., Hunt, J.J., Pritzel, A., Heess, N., Erez, T., Tassa, Y., Sil-
+     ver, D., Wierstra, D., 2015. Continuous control with deep reinforcement
+     learning. arXiv preprint arXiv:1509.02971 .
+[17] Liu, Q., Liu, Z., Xiong, B., Xu, W., Liu, Y., 2021. Deep reinforcement
+     learning-based safe interaction for industrial human-robot collaboration
+     using intrinsic reward function. Advanced Engineering Informatics 49,
+     101360.
+[18] Lo, S.Y., Cheng, C.A., Huang, H.P., 2016. Virtual Impedance Con-
+     trol for Safe Human-Robot Interaction.            Journal of Intelligent and
+     Robotic Systems: Theory and Applications 82, 3–19. doi:10.1007/
+     s10846-015-0250-y.
+[19] Matheson, E., Minto, R., Zampieri, E.G., Faccio, M., Rosati, G., 2019.
+     Human–robot collaboration in manufacturing applications: A review.
+     Robotics 8, 100.
+[20] Mnih, V., Badia, A.P., Mirza, M., Graves, A., Lillicrap, T., Harley, T., Sil-
+     ver, D., Kavukcuoglu, K., 2016. Asynchronous methods for deep reinforce-
+     ment learning, in: International conference on machine learning, PMLR.
+     pp. 1928–1937.
+[21] Mnih, V., Kavukcuoglu, K., Silver, D., Graves, A., Antonoglou, I., Wier-
+     stra, D., Riedmiller, M., 2013. Playing atari with deep reinforcement learn-
+     ing. arXiv preprint arXiv:1312.5602 .
+[22] Polverini, M.P., Zanchettin, A.M., Rocco, P., 2014. Real-time collision
+     avoidance in human-robot interaction based on kinetostatic safety field, in:
+     2014 IEEE/RSJ International Conference on Intelligent Robots and Sys-
+     tems, IEEE. pp. 4136–4141.
+[23] Ragaglia, M., Zanchettin, A.M., Rocco, P., 2018. Trajectory generation al-
+     gorithm for safe human-robot collaboration based on multiple depth sensor
+     measurements. Mechatronics 55, 267–281.
+[24] Robla-Gómez, S., Becerra, V.M., Llata, J.R., Gonzalez-Sarabia, E., Torre-
+     Ferrero, C., Perez-Oria, J., 2017. Working together: A review on safe
+     human-robot collaboration in industrial environments. Ieee Access 5,
+     26754–26773.
+[25] Rubagotti, M., Taunyazov, T., Omarali, B., Shintemirov, A., 2019. Semi-
+     Autonomous Robot Teleoperation with Obstacle Avoidance via Model Pre-
+     dictive Control. IEEE Robotics and Automation Letters 4, 2746–2753.
+     doi:10.1109/LRA.2019.2917707.
+[26] Sangiovanni, B., Rendiniello, A., Incremona, G.P., Ferrara, A., Piastra, M.,
+     2018. Deep reinforcement learning for collision avoidance of robotic ma-
+     nipulators, in: 2018 European Control Conference (ECC), IEEE. pp. 2063–
+     2068.
+[27] Schulman, J., Levine, S., Abbeel, P., Jordan, M., Moritz, P., 2015. Trust re-
+     gion policy optimization, in: International conference on machine learning,
+     PMLR. pp. 1889–1897.
+[28] Schulman, J., Wolski, F., Dhariwal, P., Radford, A., Klimov, O., 2017.
+     Proximal policy optimization algorithms. arXiv preprint arXiv:1707.06347
+     .
+[29] Sutton, R.S., Barto, A.G., 2018. Reinforcement learning: An introduction.
+     MIT press.
+[30] Villani, V., Pini, F., Leali, F., Secchi, C., 2018. Survey on human–robot
+     collaboration in industrial settings: Safety, intuitive interfaces and applica-
+     tions. Mechatronics 55, 248–266.
+[31] Wu, K., Esfahani, M.A., Yuan, S., Wang, H., 2019. Depth-based obstacle
+     avoidance through deep reinforcement learning, in: Proceedings of the 5th
+

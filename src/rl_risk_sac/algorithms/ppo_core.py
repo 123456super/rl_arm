@@ -41,12 +41,18 @@ def _device_copy(value: Any) -> Any:
 
 
 def _require_finite(value: Any, name: str) -> None:
-    """Check nested model/Adam state, with one GPU synchronization per device."""
+    """Batch finite checks without changing their coverage or error paths.
+
+    Small per-tensor CUDA reductions dominate repeated Adam-state validation.
+    Group dense tensors by device/dtype and reduce their concatenated values;
+    only an invalid group needs the original per-tensor diagnostic pass.
+    Detached inputs keep these read-only checks outside the training graph.
+    """
     checks: dict[torch.device, list[tuple[str, torch.Tensor]]] = {}
 
     def visit(item, path):
         if isinstance(item, torch.Tensor):
-            checks.setdefault(item.device, []).append((path, torch.isfinite(item).all()))
+            checks.setdefault(item.device, []).append((path, item))
         elif isinstance(item, np.ndarray):
             if not np.isfinite(item).all():
                 raise FloatingPointError(f"non-finite {path}")
@@ -61,7 +67,22 @@ def _require_finite(value: Any, name: str) -> None:
 
     visit(value, name)
     for group in checks.values():
-        valid = torch.stack([check for _, check in group]).cpu().tolist()
+        batches = {}
+        for _, tensor in group:
+            # Unusual layouts retain the existing scalar check behavior.
+            key = (tensor.dtype, tensor.layout)
+            batches.setdefault(key, []).append(tensor.detach())
+        results = []
+        for (_, layout), tensors in batches.items():
+            if len(tensors) > 1 and layout == torch.strided:
+                values = torch.cat([tensor.reshape(-1) for tensor in tensors])
+                results.append(torch.isfinite(values).all())
+            else:
+                results.extend(torch.isfinite(tensor).all() for tensor in tensors)
+        if all(torch.stack(results).cpu().tolist()):
+            continue
+        # Preserve original paths, ordering and the eight-path error limit.
+        valid = torch.stack([torch.isfinite(tensor).all() for _, tensor in group]).cpu().tolist()
         invalid = [path for (path, _), ok in zip(group, valid) if not ok]
         if invalid:
             raise FloatingPointError("non-finite " + ", ".join(invalid[:8]))

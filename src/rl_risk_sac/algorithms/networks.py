@@ -88,6 +88,5 @@ class ObstacleSetEncoder(nn.Module):
         max_pool = torch.where(present.bool(), max_pool, torch.zeros_like(max_pool))
         count_fraction = mask.sum(dim=-1, keepdim=True) / float(self.max_obstacles)
         encoded = self.rho(torch.cat([mean_pool, max_pool, count_fraction], dim=-1))
-        # Exact zero is important: a legacy S0 policy sees the same effective
-        # input after migration, independent of newly initialized encoder bias.
+        # Exact zero prevents an empty obstacle set from injecting encoder bias.
         return encoded * present

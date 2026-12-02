@@ -1,12 +1,15 @@
-"""Static obstacle sampling, placement and PyBullet body lifecycle."""
+"""Static obstacle sampling, placement and MuJoCo body lifecycle."""
 
 from __future__ import annotations
 
 from time import perf_counter
+from functools import lru_cache
 from typing import Any
 
 import numpy as np
-import pybullet as p
+from rl_risk_sac.simulation import mujoco_backend as p
+
+from rl_risk_sac.simulation.obstacle_primitives import OBSTACLE_KINDS, sample_half_extents, vertical_support
 
 from rl_risk_sac.envs.thesis_obstacles import (
     _horizontal_obb_surface_distance,
@@ -83,19 +86,65 @@ def _obb_vertical_half_extent(
     )
 
 
+@lru_cache(maxsize=128)
+def _obb_pair_projections(half_a, quat_a, half_b, quat_b):
+    # Dimensions/orientations stay fixed across hundreds of position proposals.
+    # Cache only immutable geometry, never a trajectory or acceptance decision.
+    rotation_a = np.asarray(p.getMatrixFromQuaternion(quat_a)).reshape(3, 3)
+    rotation_b = np.asarray(p.getMatrixFromQuaternion(quat_b)).reshape(3, 3)
+    axes = np.concatenate([rotation_a.T, rotation_b.T,
+        np.cross(rotation_a.T[:, None, :], rotation_b.T[None, :, :]).reshape(-1, 3)])
+    lengths = np.linalg.norm(axes, axis=1)
+    axes = axes[lengths > 1.e-8] / lengths[lengths > 1.e-8, None]
+    radii = np.abs(axes @ rotation_a) @ half_a + np.abs(axes @ rotation_b) @ half_b
+    axes.setflags(write=False)
+    radii.setflags(write=False)
+    return axes, radii
+
+
+def _synchronized_obb_separated(motion_a, half_a, quat_a, motion_b, half_b, quat_b,
+                                *, duration, clearance, initial_clearance=None, sample_dt=0.1):
+    """Conservatively separate translated OBBs throughout a finite episode.
+
+    SAT projection gaps lower-bound Euclidean clearance. A Lipschitz margin
+    covers the interval between samples using both analytical speed bounds.
+    This uses generator trajectories only for scene validity, never inference.
+    """
+    axes, radii = _obb_pair_projections(tuple(half_a), tuple(quat_a), tuple(half_b), tuple(quat_b))
+    center_a, direction_a, amplitude_a, frequency_a, phase_a = motion_a
+    center_b, direction_b, amplitude_b, frequency_b, phase_b = motion_b
+    def delta(times):
+        return (np.asarray(center_a) - center_b
+            + np.cos(times[:, None] * frequency_a + phase_a) * amplitude_a * np.asarray(direction_a)
+            - np.cos(times[:, None] * frequency_b + phase_b) * amplitude_b * np.asarray(direction_b))
+    if initial_clearance is None:
+        initial_clearance = clearance
+    if np.max(np.abs(delta(np.array([0.])) @ axes.T) - radii) < initial_clearance:
+        return False
+    intervals = max(1, int(np.ceil(duration / sample_dt)))
+    times = np.linspace(0., duration, intervals + 1)
+    speed_bound = (abs(amplitude_a * frequency_a) * np.linalg.norm(direction_a)
+                   + abs(amplitude_b * frequency_b) * np.linalg.norm(direction_b))
+    margin = speed_bound * duration / intervals / 2 + 1.e-6
+    gaps = np.max(np.abs(delta(times) @ axes.T) - radii, axis=1)
+    return bool(np.all(gaps >= clearance + margin))
+
+
 class StaticObstacleMixin:
-    _COUNTERFACTUAL_VARIANTS = (
-        "low_wide", "tall_narrow", "offset_left", "offset_right"
-    )
+    def _sample_hybrid_static_count(self):
+        counts=self.hybrid_static_obstacle_counts
+        return int(counts[0] if len(counts)==1 else self.rng.choice(
+            counts,p=self.hybrid_static_obstacle_count_probabilities))
 
     def _nominal_path_is_blocked(
         self, path_states: list[list[Any]], position: np.ndarray,
-        half_extents: np.ndarray, quaternion: np.ndarray,
+        half_extents: np.ndarray, quaternion: np.ndarray, *, obstacle_kind="box",
     ) -> bool:
         """Equivalent to min(path clearances) <= threshold, without a full scan."""
         return any(
             self._minimum_obstacle_clearance_for(
-                envelopes, position, half_extents, quaternion
+                envelopes, position, half_extents, quaternion,
+                **({} if obstacle_kind == "box" else {"obstacle_kind": obstacle_kind})
             ) <= self.physical_path_clearance_max
             for envelopes in path_states
         )
@@ -140,6 +189,7 @@ class StaticObstacleMixin:
         self._obstacle_body_id = None
         self.obstacle_layout = "none"
         self.obstacle_layouts: tuple[str, ...] = ()
+        self.obstacle_kinds: tuple[str, ...] = ()
         self.obstacle_positions = np.empty((0, 3), dtype=np.float32)
         self.obstacle_velocities = np.empty((0, 3), dtype=np.float32)
         self.obstacle_half_extents_all = np.empty((0, 3), dtype=np.float32)
@@ -181,20 +231,19 @@ class StaticObstacleMixin:
             obstacle_count = static_obstacle_count
         elif self.contract.scene == "dynamic":
             static_obstacle_count = 0
-            obstacle_count = 1
+            obstacle_count = self.dynamic_obstacle_count
         elif self.contract.scene == "hybrid":
-            static_obstacle_count = self.hybrid_static_obstacle_count
+            static_obstacle_count = (self._requested_static_obstacle_count
+                if self._requested_static_obstacle_count is not None else self._sample_hybrid_static_count())
             obstacle_count = 1 + static_obstacle_count
         else:
             raise ValueError(f"unsupported obstacle scene {self.contract.scene!r}")
+        probabilities = self.static_obstacle_shape_probabilities
+        active = np.flatnonzero(probabilities)
+        shape_plan = getattr(self, "_requested_shape_plan", None) or tuple(
+            OBSTACLE_KINDS[int(active[0]) if len(active) == 1 else int(self.rng.choice(len(OBSTACLE_KINDS), p=probabilities))]
+            for _ in range(obstacle_count))
         low_overpass = getattr(self, "_evaluation_low_overpass", None)
-        counterfactual_variant = getattr(
-            self, "_evaluation_counterfactual_variant", None
-        )
-        if counterfactual_variant is not None and (
-            self.contract.scene != "static" or obstacle_count != 1
-        ):
-            raise ValueError("counterfactual evaluation requires one static obstacle")
         if low_overpass is not None:
             if self.contract.scene != "static" or obstacle_count != 1:
                 raise ValueError(
@@ -229,6 +278,8 @@ class StaticObstacleMixin:
             if layout == "physical_mixed"
             else ()
         )
+        if self.shape_generalization_enabled and low_overpass is not None:
+            raise ValueError("box-specific low_overpass cannot be combined with new shapes")
         blocking_candidates: list[np.ndarray] = []
         secondary_link_candidates: list[np.ndarray] = []
         blocking_candidates_by_state: list[list[np.ndarray]] = []
@@ -300,16 +351,6 @@ class StaticObstacleMixin:
         goal_envelopes = self.robot.envelopes()
         self._set_joint_state(initial_q, initial_qdot)
 
-        if counterfactual_variant is not None:
-            self._create_counterfactual_obstacle(
-                counterfactual_variant,
-                blocking_candidates,
-                initial_envelopes,
-                goal_envelopes,
-                sampling_started,
-            )
-            return
-    
         # Dense multi-obstacle layouts occasionally need several complete-set
         # retries even though every individual proposal is valid.
         # Reuse the FK path, but redraw dimensions/orientation and rebuild the
@@ -332,6 +373,7 @@ class StaticObstacleMixin:
             motion_phases: list[float] = []
             dynamic_mask: list[bool] = []
             obstacle_layouts: list[str] = []
+            obstacle_kinds: list[str] = []
             sampling_positions: list[np.ndarray] = []
             sampling_half_extents: list[np.ndarray] = []
             legacy_candidates = [
@@ -382,13 +424,17 @@ class StaticObstacleMixin:
                 )
                 half_extents = (
                     self.dynamic_obstacle_half_extents.copy()
-                    if is_dynamic
+                    if is_dynamic and not self.dynamic_obstacle_randomize_size
                     else
                     self.rng.uniform(
                         self.obstacle_half_extents_min,
                         self.obstacle_half_extents_max,
                     ).astype(np.float32)
                 )
+                obstacle_kind = shape_plan[obstacle_index]
+                if obstacle_kind != "box":
+                    half_extents = sample_half_extents(obstacle_kind, half_extents)
+                query_kwargs = {} if obstacle_kind == "box" else {"obstacle_kind": obstacle_kind}
                 if low_overpass is not None and not is_dynamic:
                     half_extents = np.asarray(
                         [
@@ -423,7 +469,8 @@ class StaticObstacleMixin:
                     dtype=np.float32,
                 )
                 vertical_half_extent = (
-                    _obb_vertical_half_extent(half_extents, quaternion)
+                    (_obb_vertical_half_extent(half_extents, quaternion) if obstacle_kind == "box"
+                     else vertical_support(obstacle_kind, half_extents, p.getMatrixFromQuaternion(quaternion)))
                     if physical_layout else 0.0
                 )
                 if grounded_layout and path_relevant_layout:
@@ -654,14 +701,16 @@ class StaticObstacleMixin:
                         )
                     obstacle_bottom = (
                         float(position[2])
-                        - _obb_vertical_half_extent(half_extents, quaternion)
+                        - (_obb_vertical_half_extent(half_extents, quaternion) if obstacle_kind == "box"
+                           else vertical_support(obstacle_kind, half_extents, p.getMatrixFromQuaternion(quaternion)))
                     ) if not is_dynamic else (
                         float(path_envelope_position[2])
                         - float(path_envelope_half_extents[2])
                     )
                     obstacle_top = (
                         float(position[2])
-                        + _obb_vertical_half_extent(half_extents, quaternion)
+                        + (_obb_vertical_half_extent(half_extents, quaternion) if obstacle_kind == "box"
+                           else vertical_support(obstacle_kind, half_extents, p.getMatrixFromQuaternion(quaternion)))
                     ) if not is_dynamic else (
                         float(path_envelope_position[2])
                         + float(path_envelope_half_extents[2])
@@ -688,45 +737,96 @@ class StaticObstacleMixin:
                     # expensive envelope--OBB endpoint/path queries. This is an
                     # exact OBB test, so it changes only computation order,
                     # never the accepted scene distribution.
-                    separated = all(
-                        _horizontal_obb_surface_distance(
-                            (
-                                path_envelope_position
-                                if is_dynamic else position
-                            ),
-                            (
-                                path_envelope_half_extents
-                                if is_dynamic else half_extents
-                            ),
-                            quaternion,
-                            other_position,
-                            other_half_extents,
-                            other_quaternion,
-                        ) >= self.obstacle_surface_clearance_min
-                        for other_position, other_half_extents, other_quaternion in zip(
-                            sampling_positions,
-                            sampling_half_extents,
-                            quaternions,
-                            strict=True,
+                    if self.dynamic_obstacle_spacing == "synchronized" and self.contract.scene in {"dynamic", "hybrid"}:
+                        candidate_motion = (
+                            motion_center, motion_direction, motion_amplitude,
+                            motion_angular_frequency, motion_phase,
+                        ) if is_dynamic else (position, np.zeros(3), 0., 0., 0.)
+                        separated = all(
+                            _synchronized_obb_separated(
+                                candidate_motion, half_extents, quaternion,
+                                other_motion, other_half, other_quaternion,
+                                duration=self.horizon * self.control_dt,
+                                clearance=0.,
+                                initial_clearance=self.obstacle_surface_clearance_min,
+                            )
+                            for other_motion, other_half, other_quaternion in zip(
+                                zip(motion_centers, motion_directions, motion_amplitudes,
+                                    motion_angular_frequencies, motion_phases, strict=True),
+                                half_extents_all, quaternions, strict=True)
                         )
-                    )
+                        if separated and self.dynamic_composition_pairing and self.contract.scene == "dynamic":
+                            # Validate the same proposed scene with only object
+                            # zero moving as well. Sampling never depends on
+                            # which composition will actually be deployed.
+                            stationary = (position, np.zeros(3), 0., 0., 0.)
+                            separated = all(
+                                _synchronized_obb_separated(
+                                    stationary, half_extents, quaternion,
+                                    other_motion if j == 0 else (positions[j], np.zeros(3), 0., 0., 0.),
+                                    other_half, other_quaternion,
+                                    duration=self.horizon * self.control_dt, clearance=0.,
+                                    initial_clearance=self.obstacle_surface_clearance_min,
+                                )
+                                for j, (other_motion, other_half, other_quaternion) in enumerate(zip(
+                                    zip(motion_centers, motion_directions, motion_amplitudes,
+                                        motion_angular_frequencies, motion_phases, strict=True),
+                                    half_extents_all, quaternions, strict=True))
+                            )
+                    elif not self.shape_generalization_enabled:
+                        separated = all(
+                            _horizontal_obb_surface_distance(
+                                (
+                                    path_envelope_position
+                                    if is_dynamic else position
+                                ),
+                                (
+                                    path_envelope_half_extents
+                                    if is_dynamic else half_extents
+                                ),
+                                quaternion,
+                                other_position,
+                                other_half_extents,
+                                other_quaternion,
+                            ) >= self.obstacle_surface_clearance_min
+                            for other_position, other_half_extents, other_quaternion in zip(
+                                sampling_positions,
+                                sampling_half_extents,
+                                quaternions,
+                                strict=True,
+                            )
+                        )
+                    else:
+                        separated = all(
+                            self.robot.envelope_model.distance_query.obstacle_distance(
+                                path_envelope_position if is_dynamic and self.dynamic_endpoint_clearance_scope == 'full_path' else position,
+                                path_envelope_half_extents if is_dynamic and self.dynamic_endpoint_clearance_scope == 'full_path' else half_extents,
+                                quaternion, 'box' if is_dynamic and self.dynamic_endpoint_clearance_scope == 'full_path' else obstacle_kind,
+                                other_position, other_half, other_quaternion,
+                                'box' if other_dynamic and self.dynamic_endpoint_clearance_scope == 'full_path' else other_kind,
+                            ) >= self.obstacle_surface_clearance_min
+                            for other_position, other_half, other_quaternion, other_kind, other_dynamic in zip(
+                                sampling_positions, sampling_half_extents, quaternions, obstacle_kinds, dynamic_mask, strict=True))
                     if not separated:
                         continue
                     query_position = (
-                        path_envelope_position if is_dynamic else position
+                        path_envelope_position if is_dynamic and self.dynamic_endpoint_clearance_scope == 'full_path'
+                        else position
                     )
                     query_half_extents = (
-                        path_envelope_half_extents if is_dynamic else half_extents
+                        path_envelope_half_extents if is_dynamic and self.dynamic_endpoint_clearance_scope == 'full_path'
+                        else half_extents
                     )
                     initial_distance = self._minimum_obstacle_clearance_for(
                         initial_envelopes,
                         query_position,
                         query_half_extents,
                         quaternion,
+                        **({} if is_dynamic and self.dynamic_endpoint_clearance_scope == 'full_path' else query_kwargs),
                     )
-                    # Every layout must leave the whole arm clear at both
-                    # endpoints, even if it deliberately blocks the path.
-                    # Obstacle-to-obstacle spacing is a different constraint.
+                    # Both robot endpoints must clear the initial obstacle.
+                    # Legacy dynamic scenes also exclude the entire motion path;
+                    # explicit intrusion cohorts permit later target-region entry.
                     endpoint_surface_clearance = self.obstacle_endpoint_clearance_min
                     if initial_distance <= endpoint_surface_clearance:
                         continue
@@ -735,6 +835,7 @@ class StaticObstacleMixin:
                         query_position,
                         query_half_extents,
                         quaternion,
+                        **({} if is_dynamic and self.dynamic_endpoint_clearance_scope == 'full_path' else query_kwargs),
                     )
                     if goal_distance <= endpoint_surface_clearance:
                         continue
@@ -745,7 +846,7 @@ class StaticObstacleMixin:
                         # first blocking pose without changing accepted scenes
                         # or consuming any additional random samples.
                         blocks_path = self._nominal_path_is_blocked(
-                            path_states, position, half_extents, quaternion,
+                            path_states, position, half_extents, quaternion, **query_kwargs,
                         )
                         if not blocks_path:
                             continue
@@ -754,7 +855,7 @@ class StaticObstacleMixin:
                         and not is_dynamic
                         and not self.path_offset_min <= min(
                             self._minimum_obstacle_clearance_for(
-                                envelopes, position, half_extents, quaternion
+                                envelopes, position, half_extents, quaternion, **query_kwargs
                             )
                             for envelopes in path_states
                         ) <= self.path_offset_max
@@ -772,6 +873,7 @@ class StaticObstacleMixin:
                         sampling_half_extents.append(query_half_extents.copy())
                         dynamic_mask.append(is_dynamic)
                         obstacle_layouts.append(obstacle_layout)
+                        obstacle_kinds.append(obstacle_kind)
                         if candidate_is_tcp_blocker:
                             tcp_blocker_placed = True
                         if is_dynamic:
@@ -802,7 +904,11 @@ class StaticObstacleMixin:
             )
             self.obstacle_quaternions = np.asarray(quaternions, dtype=np.float32)
             self.obstacle_dynamic_mask = np.asarray(dynamic_mask, dtype=bool)
+            if self.contract.scene == "dynamic":
+                self.obstacle_dynamic_mask[self.dynamic_active_count:] = False
+                self.obstacle_velocities[~self.obstacle_dynamic_mask] = 0.
             self.obstacle_layouts = tuple(obstacle_layouts)
+            self.obstacle_kinds = tuple(obstacle_kinds)
             if np.any(self.obstacle_dynamic_mask):
                 self.dynamic_motion_centers = np.asarray(
                     motion_centers, dtype=np.float32
@@ -863,111 +969,6 @@ class StaticObstacleMixin:
             f"after {self.obstacle_sampling_proposals} proposals"
         )
 
-    def _create_counterfactual_obstacle(
-        self,
-        variant: str,
-        path: list[np.ndarray],
-        initial_envelopes: list[Any],
-        goal_envelopes: list[Any],
-        sampling_started: float,
-    ) -> None:
-        """Place one of four paired, evaluation-only obstacle variants.
-
-        Every environment evaluates all four geometries while selecting the
-        anchor.  Consequently the chosen TCP-path anchor is identical across
-        a quartet; only the requested shape or lateral offset changes.
-        """
-        if variant not in self._COUNTERFACTUAL_VARIANTS:
-            raise ValueError(f"unknown counterfactual variant {variant!r}")
-        if len(path) < 3:
-            raise ObstacleSamplingError("counterfactual TCP path is unavailable")
-
-        # Local dimensions are [along path, across path, vertical].  The
-        # low-wide/tall-narrow pair shares a centre.  The offset pair shares a
-        # balanced shape and moves equally to either side of the path.
-        local_geometry = {
-            "low_wide": (np.asarray([0.045, 0.120, 0.050]), 0.0),
-            "tall_narrow": (np.asarray([0.045, 0.050, 0.120]), 0.0),
-            "offset_left": (np.asarray([0.045, 0.075, 0.085]), 0.045),
-            "offset_right": (np.asarray([0.045, 0.075, 0.085]), -0.045),
-        }
-        centre = (len(path) - 1) // 2
-        anchor_order = sorted(range(1, len(path) - 1), key=lambda i: abs(i - centre))
-        selected: dict[str, tuple[np.ndarray, np.ndarray, np.ndarray]] | None = None
-        # Evaluation-only shapes obey the same two-endpoint safety margin;
-        # they must not bypass the sampler's full-arm clearance contract.
-        endpoint_clearance = self.obstacle_endpoint_clearance_min
-        for index in anchor_order:
-            before = np.asarray(path[index - 1], dtype=np.float64)
-            after = np.asarray(path[index + 1], dtype=np.float64)
-            tangent = after[:2] - before[:2]
-            tangent_norm = float(np.linalg.norm(tangent))
-            if tangent_norm <= 1.0e-8:
-                continue
-            tangent /= tangent_norm
-            normal = np.asarray([-tangent[1], tangent[0]], dtype=np.float64)
-            yaw = float(np.arctan2(tangent[1], tangent[0]))
-            quaternion = np.asarray(
-                p.getQuaternionFromEuler([0.0, 0.0, yaw]), dtype=np.float32
-            )
-            quartet: dict[str, tuple[np.ndarray, np.ndarray, np.ndarray]] = {}
-            all_valid = True
-            for name, (local_half_extents, lateral_offset) in local_geometry.items():
-                position = np.asarray(path[index], dtype=np.float32).copy()
-                position[:2] += (normal * lateral_offset).astype(np.float32)
-                half_extents = np.asarray(local_half_extents, dtype=np.float32)
-                self.obstacle_sampling_proposals += 1
-                if np.linalg.norm(position - self.goal_position) < 0.15:
-                    all_valid = False
-                    break
-                if (
-                    self.mounting_plane_enabled
-                    and position[2] - half_extents[2]
-                    < self.mounting_plane_height + 0.01
-                ):
-                    all_valid = False
-                    break
-                if self._minimum_obstacle_clearance_for(
-                    initial_envelopes, position, half_extents, quaternion
-                ) <= endpoint_clearance:
-                    all_valid = False
-                    break
-                if self._minimum_obstacle_clearance_for(
-                    goal_envelopes, position, half_extents, quaternion
-                ) <= endpoint_clearance:
-                    all_valid = False
-                    break
-                quartet[name] = (position, half_extents, quaternion)
-            if all_valid and len(quartet) == len(local_geometry):
-                selected = quartet
-                break
-        if selected is None:
-            self.obstacle_sampling_time_s = perf_counter() - sampling_started
-            raise ObstacleSamplingError(
-                "no TCP-path anchor is feasible for all counterfactual variants"
-            )
-
-        position, half_extents, quaternion = selected[variant]
-        self.obstacle_positions = position.reshape(1, 3).astype(np.float32)
-        self.obstacle_velocities = np.zeros((1, 3), dtype=np.float32)
-        self.obstacle_half_extents_all = half_extents.reshape(1, 3).astype(np.float32)
-        self.obstacle_quaternions = quaternion.reshape(1, 4).astype(np.float32)
-        self.obstacle_dynamic_mask = np.zeros(1, dtype=bool)
-        self.obstacle_layouts = (f"counterfactual_{variant}",)
-        self.dynamic_motion_centers = self.obstacle_positions.copy()
-        self.dynamic_motion_directions = np.zeros((1, 3), dtype=np.float32)
-        self.dynamic_motion_amplitudes = np.zeros(1, dtype=np.float32)
-        self.dynamic_motion_angular_frequencies = np.zeros(1, dtype=np.float32)
-        self.dynamic_motion_phases = np.zeros(1, dtype=np.float32)
-        self._sync_primary_obstacle()
-        self.obstacle_layout = f"counterfactual_{variant}"
-        self._create_obstacle_bodies()
-        p.performCollisionDetection(physicsClientId=self.client_id)
-        if self._collision_events()["obstacle_collision"]:
-            self._disable_obstacle()
-            raise ObstacleSamplingError("counterfactual obstacle collides at reset")
-        self.obstacle_sampling_time_s = perf_counter() - sampling_started
-
     def _sync_primary_obstacle(self) -> None:
         if len(self.obstacle_positions) == 0:
             self.obstacle_position.fill(0.0)
@@ -989,10 +990,11 @@ class StaticObstacleMixin:
             self.obstacle_quaternions,
             strict=True,
         ):
-            collision_shape = p.createCollisionShape(
-                p.GEOM_BOX,
-                halfExtents=half_extents.tolist(),
-                physicsClientId=self.client_id,
+            obstacle_index = len(self._obstacle_body_ids)
+            kind = self._obstacle_kind(obstacle_index)
+            collision_shape = (
+                p.createCollisionShape(p.GEOM_BOX, halfExtents=half_extents.tolist(), physicsClientId=self.client_id)
+                if kind == "box" else p.createObstacleShape(kind, half_extents, physicsClientId=self.client_id)
             )
             body_id = p.createMultiBody(
                 baseMass=0.0,
@@ -1012,16 +1014,4 @@ class StaticObstacleMixin:
             self._obstacle_body_ids[0] if self._obstacle_body_ids else None
         )
         self.obstacle_id = self._obstacle_body_id
-
-    def _create_obstacle_body(self) -> None:
-        """Compatibility wrapper for legacy single-obstacle state restores."""
-        if len(self.obstacle_positions) == 0:
-            self.obstacle_positions = self.obstacle_position.reshape(1, 3).copy()
-            self.obstacle_velocities = self.obstacle_velocity.reshape(1, 3).copy()
-            self.obstacle_half_extents_all = (
-                self.obstacle_half_extents.reshape(1, 3).copy()
-            )
-            self.obstacle_quaternions = self.obstacle_quaternion.reshape(1, 4).copy()
-        self._sync_primary_obstacle()
-        self._create_obstacle_bodies()
 

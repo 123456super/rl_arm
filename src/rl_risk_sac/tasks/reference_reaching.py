@@ -7,11 +7,10 @@ import numpy as np
 from rl_risk_sac.robots.ur5_envelopes import ENVELOPE_COUNT, EnvelopeState
 
 
-REFERENCE_LEGACY_BASE_OBSERVATION_DIM = 28
+REFERENCE_VECTOR_ERROR_END = 28
 REFERENCE_BASE_OBSERVATION_DIM = 34
 RESIDUAL_BASE_OBSERVATION_DIM = 12
 OBSTACLE_FEATURE_DIM = ENVELOPE_COUNT + 3
-ROUTE_GEOMETRY_OBSTACLE_FEATURE_DIM = OBSTACLE_FEATURE_DIM + 6
 DEFAULT_MAX_OBSTACLES = 8
 OBSTACLE_CLEARANCE_SCALE_M = 0.20
 BASE_CLEARANCE_DELTA_FEATURE_DIM = ENVELOPE_COUNT
@@ -43,16 +42,9 @@ def reference_ppo_observation_dim(
 
 def obstacle_feature_dim(feature_mode: str) -> int:
     """Return the per-obstacle width for a named observation contract."""
-    dimensions = {
-        "clearance_direction": OBSTACLE_FEATURE_DIM,
-        "route_geometry": ROUTE_GEOMETRY_OBSTACLE_FEATURE_DIM,
-    }
-    try:
-        return dimensions[str(feature_mode)]
-    except KeyError as error:
-        raise ValueError(
-            "obstacle feature_mode must be clearance_direction or route_geometry"
-        ) from error
+    if str(feature_mode) != "clearance_direction":
+        raise ValueError("obstacle feature_mode must be clearance_direction")
+    return OBSTACLE_FEATURE_DIM
 
 
 REFERENCE_PPO_OBSERVATION_DIM = reference_ppo_observation_dim()
@@ -60,7 +52,7 @@ SELF_DISTANCE_UPPER = 0.25
 
 
 def quaternion_to_matrix(quaternion: np.ndarray) -> np.ndarray:
-    """Convert a PyBullet ``[x, y, z, w]`` quaternion to a rotation matrix."""
+    """Convert an xyzw ``[x, y, z, w]`` quaternion to a rotation matrix."""
     x, y, z, w = np.asarray(quaternion, dtype=np.float64)
     norm = np.sqrt(x * x + y * y + z * z + w * w)
     if norm <= 1.0e-12:
@@ -476,46 +468,6 @@ def clearance_guard_penalty(
         "clearance_guard_minimum_m": minimum,
         "clearance_guard_activation": activation,
         "reference_clearance_guard_penalty": penalty,
-    }
-
-
-def dual_zone_clearance_penalty(
-    clearances: tuple[float, ...],
-    *,
-    warning_distance: float,
-    warning_weight: float,
-    guard_distance: float,
-    guard_weight: float,
-) -> tuple[float, dict[str, float]]:
-    """Persistent, ungated cost of the worst valid endpoint-envelope gap.
-
-    Callers supply only valid, observation-consistent envelope clearances;
-    excluded plane pairs must be masked before aggregation. The broad warning
-    and narrow guard are both bounded quadratic hinges, using the same minimum
-    gap. Replicating or reordering obstacles/slots cannot multiply this cost.
-    This is an endpoint state penalty, not a swept-path safety guarantee.
-    """
-    if not 0.0 < guard_distance < warning_distance:
-        raise ValueError("dual-zone distances must satisfy 0 < guard < warning")
-    warning, warning_fields = clearance_guard_penalty(
-        clearances, guard_distance=warning_distance, penalty_weight=warning_weight,
-    )
-    guard, guard_fields = clearance_guard_penalty(
-        clearances, guard_distance=guard_distance, penalty_weight=guard_weight,
-    )
-    total = warning + guard
-    return total, {
-        "near_clearance_minimum_m": warning_fields["clearance_guard_minimum_m"],
-        "c_proximity": warning_fields["clearance_guard_activation"],
-        "c_proximity_ungated": warning_fields["clearance_guard_activation"],
-        "clearance_gate_mean": float(bool(clearances)),
-        # Keep the broad cost and narrow guard separately auditable. The
-        # combined safety/near fields are totals, not additional deductions.
-        "reference_obstacle_penalty": warning,
-        "reference_clearance_warning_penalty": warning,
-        **guard_fields,
-        "reference_safety_clearance_penalty": total,
-        "reference_near_penalty": total,
     }
 
 

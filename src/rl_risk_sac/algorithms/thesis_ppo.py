@@ -14,16 +14,19 @@ def ThesisPPOAgent(obs_dim, action_dim, config):
     raise ValueError(f"invalid PPO stage: {stage!r}")
 
 
-def load_policy_for_evaluation(agent, state, *, base_actor_checkpoint=None, use_checkpoint_base=False):
+def load_policy_for_evaluation(agent, state, *, allow_stage_transfer=False):
     """Shared loader for evaluation, GUI replay and trajectory diagnostics."""
     if agent.stage == "s0":
-        if base_actor_checkpoint is not None:
-            raise ValueError('Base override is only valid for S1/S2')
         return agent.load_for_evaluation(state)
-    agent.load_state_dict(state)
-    from rl_risk_sac.utils.frozen_base import apply_frozen_base
-    provenance = apply_frozen_base(agent, checkpoint=base_actor_checkpoint,
-                                   use_checkpoint_base=use_checkpoint_base)
-    if provenance is not None and not use_checkpoint_base:
-        return 'full_state+frozen_base_override'
-    return "full_state"
+    transferred = state.get('stage', agent.stage) != agent.stage
+    if transferred and allow_stage_transfer:
+        if state.get('stage') != 's1' or agent.stage != 's2':
+            raise ValueError('evaluation stage transfer supports only S1 to S2')
+        agent.initialize_from_stage_checkpoint(state, action_std=agent.action_std_init)
+        # Evaluation preserves exploration metadata too, although actions are deterministic.
+        import torch
+        with torch.no_grad():
+            agent.actor_log_std.copy_(state['actor_log_std'].to(agent.device))
+    else:
+        agent.load_state_dict(state)
+    return 'stage_transfer' if transferred else 'full_state'

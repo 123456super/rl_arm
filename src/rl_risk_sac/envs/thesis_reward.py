@@ -9,7 +9,6 @@ from rl_risk_sac.tasks.reference_reaching import (
     clearance_guard_penalty,
     clearance_margin_penalty,
     clearance_progress_reward,
-    dual_zone_clearance_penalty,
     reference_ppo_reward,
 )
 
@@ -46,14 +45,11 @@ def compute_step_reward(
     environment_first_contact: bool = False,
     proximity_mode: str = "legacy_base_gated",
 ) -> StepReward:
-    if proximity_mode not in {"legacy_base_gated", "dual_zone_envelope", "clearance_margin_envelope"}:
+    if proximity_mode not in {"legacy_base_gated", "clearance_margin_envelope"}:
         raise ValueError(f"unknown reference proximity mode: {proximity_mode!r}")
-    dual_zone = proximity_mode == "dual_zone_envelope"
     margin = proximity_mode == "clearance_margin_envelope"
-    envelope_proximity = dual_zone or margin
+    envelope_proximity = margin
     if envelope_proximity:
-        if dual_zone and parameters["reference_obstacle_clearance_power"] != 2.0:
-            raise ValueError("dual-zone proximity requires clearance power 2")
         if any(parameters.get(key, 0.0) != 0.0 for key in (
             "reference_clearance_improvement_weight",
             "reference_clearance_degradation_weight",
@@ -93,7 +89,7 @@ def compute_step_reward(
         obstacle_collision=obstacle_collision,
         self_collision=self_collision,
         environment_collision=environment_collision,
-        # Historical runs use swept Bullet clearances. Envelope modes compute
+        # Legacy mesh mode uses swept native mesh clearances. Envelope modes compute
         # their whole proximity cost below, using explicitly selected envelopes.
         obstacle_clearances=() if envelope_proximity else safety_clearances,
         obstacle_clearance_gates=(
@@ -125,12 +121,11 @@ def compute_step_reward(
     reward += progress_reward
     fields.update(progress_fields)
     if envelope_proximity:
-        proximity_function = clearance_margin_penalty if margin else dual_zone_clearance_penalty
         extra = {
             "warning_power": parameters["reference_obstacle_clearance_power"],
             "margin_only": parameters.get("reference_clearance_margin_only", False),
-        } if margin else {}
-        near_penalty, near_fields = proximity_function(
+        }
+        near_penalty, near_fields = clearance_margin_penalty(
             process_clearances if process_minimum else endpoint_clearances,
             warning_distance=parameters["reference_obstacle_threshold"],
             warning_weight=parameters["reference_obstacle_clearance_weight"],

@@ -1,7 +1,6 @@
 """Full-arm endpoint buffers and the prediction-free 50-D Residual contract."""
 from copy import deepcopy
 from pathlib import Path
-from time import perf_counter
 from unittest.mock import patch
 
 import numpy as np
@@ -11,11 +10,10 @@ import torch
 from rl_risk_sac.algorithms.thesis_ppo import ThesisPPOAgent
 from rl_risk_sac.envs.parallel_thesis_env import ParallelThesisEnvPool
 from rl_risk_sac.envs.thesis_homotopy_env_reduced_observation import ThesisHomotopyEnv
-from rl_risk_sac.envs.thesis_static_obstacles import ObstacleSamplingError
 from rl_risk_sac.tasks.reference_reaching import REFERENCE_PPO_OBSERVATION_DIM
 from rl_risk_sac.utils.config import load_config, validate_config
 
-CONFIG = Path(__file__).resolve().parents[1] / 'configs/experiments/paper_s1_single_obb_smooth_10deg_delta3_horizon120_2m.yaml'
+CONFIG = Path(__file__).resolve().parents[1] / 'configs/experiments/paper_s1_shape_count_mix_resume10m.yaml'
 
 
 def config():
@@ -24,6 +22,13 @@ def config():
     result['device_selection']['print_summary'] = False
     # These regression cases intentionally exercise the historical no-prediction contract.
     result['thesis']['observation']['base_clearance_prediction'] = False
+    result['thesis']['static_obstacle_count_probabilities'] = {1: 1.0}
+    result['thesis']['static_obstacle_box_episode_probability'] = 0.0
+    result['thesis']['static_obstacle_shape_probabilities'] = {
+        'box': 1.0, 'cylinder': 0.0, 'sphere': 0.0, 'capsule': 0.0,
+        'ellipsoid': 0.0, 'polyhedron_octahedron': 0.0,
+        'polyhedron_prism': 0.0, 'polyhedron_beveled': 0.0,
+    }
     return result
 
 
@@ -54,22 +59,6 @@ def test_sampled_obbs_have_over_50mm_clearance_to_entire_arm_at_both_endpoints(l
         env.close()
 
 
-@pytest.mark.parametrize('distances,calls', [([.05], 1), ([.06, .05], 2)])
-def test_counterfactual_sampler_rejects_equality_at_either_endpoint(distances, calls):
-    env = ThesisHomotopyEnv(config())
-    try:
-        env.configure_episode('none')
-        env.reset(seed=41001)
-        env.goal_position = np.array([1., 1., 1.])
-        path = [np.array([x, 0., .4]) for x in (-.4, -.2, 0.)]
-        with patch.object(env, '_minimum_obstacle_clearance_for', side_effect=distances) as query:
-            with pytest.raises(ObstacleSamplingError, match='no TCP-path anchor'):
-                env._create_counterfactual_obstacle('low_wide', path, [], [], perf_counter())
-        assert query.call_count == calls
-    finally:
-        env.close()
-
-
 @pytest.mark.parametrize('value', [0., -.01, np.nan, np.inf])
 def test_endpoint_margin_must_be_finite_and_positive(value):
     cfg = config()
@@ -85,7 +74,7 @@ def test_endpoint_margin_must_be_finite_and_positive(value):
 def test_prediction_free_input_roundtrip_and_rejection_of_old_contracts(old_contract, width):
     agent = ThesisPPOAgent(REFERENCE_PPO_OBSERVATION_DIM, 6, config())
     assert agent.residual_actor[0].in_features == 50
-    assert agent.actor[0].in_features == 34
+    assert agent.actor[0].in_features == 29
     assert agent.value[0].in_features == 66
     assert 'residual_safety_context_dim' not in agent.state_dict()
     old_gradient = deepcopy(agent.state_dict())

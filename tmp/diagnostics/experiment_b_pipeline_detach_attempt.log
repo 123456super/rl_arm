@@ -1,2 +1,0 @@
-2026-11-25T21:32:48.263862+08:00 START control ['/home/c211/anaconda3/envs/rl/bin/python', '-u', 'scripts/core/train_thesis_ppo.py', '--config', 'configs/experiments/paper_s1_margin30_process_hard_rehearsal_control.yaml', '--stage', 's1', '--resume', '/home/c211/jxf/new/123/outputs/ppo/s1_single_obb_margin30_process_A_finetune2m_from3m_logfix_seed11001/checkpoints/step_4347584.pt', '--steps', '200704', '--num-envs', '16', '--rollout-length', '256', '--seed', '11001', '--run-name', 's1_margin30_process_B_control200k_from4347584_seed11001']
-TRAINER_PID 1187236

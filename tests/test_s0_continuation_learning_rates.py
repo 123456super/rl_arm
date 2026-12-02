@@ -17,10 +17,13 @@ SPEC.loader.exec_module(TRAINER)
 
 
 def test_continuation_uses_new_lr_anchors_and_preserves_parameters():
-    cfg = load_config(ROOT / 'configs/experiments/paper_s0_cb31_10deg_kp3_h100_from_old_base3m.yaml')
+    cfg = load_config(ROOT / 'configs/experiments/paper_full.yaml')
     cfg['device'] = 'cpu'
     cfg['device_selection']['print_summary'] = False
     cfg['ppo']['hidden_dims'] = [16, 16]
+    cfg['ppo'].update(actor_lr=1.e-5, actor_lr_final=3.e-6,
+                      actor_lr_min=3.e-6, critic_lr=3.e-5,
+                      critic_lr_final=1.e-5)
     agent = ThesisPPOAgent(S0_OBSERVATION_DIM, 6, cfg)
     before = [p.detach().clone() for p in agent._actor_parameters()]
     for group in agent.actor_optimizer.param_groups:

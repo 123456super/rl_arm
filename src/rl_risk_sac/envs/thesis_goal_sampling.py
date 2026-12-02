@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import numpy as np
-import pybullet as p
+from rl_risk_sac.simulation import mujoco_backend as p
 
 from rl_risk_sac.tasks.reference_reaching import pose_error
 

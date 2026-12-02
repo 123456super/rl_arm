@@ -17,8 +17,8 @@ from rl_risk_sac.tasks.s0_reaching import S0_OBSERVATION_DIM as REFERENCE_PPO_OB
 from rl_risk_sac.utils.config import load_config, validate_config
 
 ROOT = Path(__file__).resolve().parents[1]
-S0 = ROOT / 'configs/experiments/paper_s0_cb31_10deg_horizon120_delta3_horizontal_tool_smooth5m.yaml'
-S1 = ROOT / 'configs/experiments/paper_s1_single_obb_smooth_10deg_delta3_horizon120_2m.yaml'
+S0 = ROOT / 'configs/experiments/paper_full.yaml'
+S1 = ROOT / 'configs/experiments/paper_s1_shape_count_mix_resume10m.yaml'
 
 
 @pytest.mark.parametrize('error', [0.0, .01, .5, 2.0])
@@ -48,8 +48,8 @@ def test_invalid_scale_fails_at_config_and_reward_boundaries(bad):
         reference_ppo_reward(reference_error=.01, goal_reward_scale=bad)
 
 
-def test_only_active_s0_changes_and_historical_default_is_one():
-    assert load_config(S0)['thesis']['reward']['reference_goal_reward_scale'] == .3
+def test_current_configs_and_missing_field_use_unit_goal_scale():
+    assert load_config(S0)['thesis']['reward']['reference_goal_reward_scale'] == 1.0
     assert load_config(S1)['thesis']['reward']['reference_goal_reward_scale'] == 1.0
     _, fields = reference_ppo_reward(reference_error=.1)
     assert fields['reference_goal_reward_scale'] == 1.0
@@ -107,7 +107,7 @@ def test_explicit_resume_lrs_replace_only_optimizer_rates():
     assert restored.actor_optimizer.param_groups[0]['lr'] == pytest.approx(3.e-5)
     assert restored.value_optimizer.param_groups[0]['lr'] == pytest.approx(1.e-4)
     restored._apply_learning_rate_schedule(.5)
-    assert restored.value_optimizer.param_groups[0]['lr'] == pytest.approx(5.e-5)
+    assert restored.value_optimizer.param_groups[0]['lr'] == pytest.approx(5.5e-5)
     for name in ('actor', 'value'):
         for key, weight in state[name].items():
             torch.testing.assert_close(getattr(restored, name).state_dict()[key], weight, rtol=0, atol=0)
