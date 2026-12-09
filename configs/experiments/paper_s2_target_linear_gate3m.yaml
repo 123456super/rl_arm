@@ -1,0 +1,11 @@
+includes:
+  - paper_s1_rl_gate.yaml
+  - paper_s2_target_linear_finetune10m.yaml
+
+train:
+  static_gate:
+    frozen_checkpoint: null
+    steps: 3000000
+    num_envs: 16
+    rollout_length: 128
+    scene_seed_start: 181001

@@ -80,10 +80,13 @@ def _worker(
     env = _environment_class(config)(config)
     from rl_risk_sac.envs.thesis_static_obstacles import ObstacleSamplingError
     from rl_risk_sac.envs.thesis_scene_replay import (
-        StaticSceneReplay, export_static_scene, import_static_scene,
+        StaticSceneReplay, export_static_scene, import_static_scene, export_reset_scene,
     )
     scene_replay = StaticSceneReplay(env)
     last_reset = None
+    current_observation = None
+    risk_gate = None
+    terminal_lqr = None
     cache_validation_resets = bool(
         config["thesis"].get("path_scene_base_validation", {}).get("enabled", False)
     )
@@ -93,16 +96,20 @@ def _worker(
         while True:
             command, payload = connection.recv()
             if command in {"reset", "try_reset", "replay_reset"}:
+                if terminal_lqr is not None:
+                    terminal_lqr.reset()
                 contract, reset_seed = payload
                 if command == "replay_reset":
                     cached = scene_replay.restore(contract, reset_seed)
                     if cached is not None:
                         last_reset = cached
+                        current_observation = cached[0]
                         connection.send(cached)
                         continue
                 # Release MuJoCo snapshots before a reset can remove bodies.
                 scene_replay.clear()
                 last_reset = None
+                current_observation = None
                 try:
                     env.configure_episode(**contract)
                     observation, info = env.reset(seed=reset_seed)
@@ -116,32 +123,38 @@ def _worker(
                     )
                 else:
                     last_reset = (observation, info)
+                    current_observation = observation
                     if command == "try_reset" and cache_validation_resets:
                         scene_replay.capture(contract, reset_seed, (observation, info))
                     connection.send((True, observation, info, "")
                                     if command == "try_reset" else (observation, info))
-            elif command == 'export_static_scene':
+            elif command in {'export_static_scene', 'export_reset_scene'}:
                 scene_replay.clear()
                 if last_reset is None:
                     raise RuntimeError('no static reset is available for transfer')
-                connection.send(export_static_scene(env, last_reset))
-            elif command == 'import_static_scene':
+                export = export_static_scene if command == 'export_static_scene' else export_reset_scene
+                connection.send(export(env, last_reset))
+            elif command in {'import_static_scene', 'import_reset_scene'}:
+                if terminal_lqr is not None:
+                    terminal_lqr.reset()
                 scene_replay.clear()
                 last_reset = import_static_scene(env, payload)
+                current_observation = last_reset[0]
                 connection.send(last_reset)
             elif command in {"step", "step_base_validation"}:
                 profile_started = time.perf_counter() if os.environ.get("THESIS_PROFILE") == "1" else None
                 if command == "step_base_validation":
                     result = env.step_base_validation(payload)
                 elif isinstance(payload, dict):
-                    result = env.step(
+                    result = (terminal_lqr.step if terminal_lqr is not None else env.step)(
                         payload["action"],
                         base_clearance_changes=payload.get(
                             "base_clearance_changes"
                         ),
                     )
                 else:
-                    result = env.step(payload)
+                    result = (terminal_lqr.step if terminal_lqr is not None else env.step)(payload)
+                current_observation = result[0]
                 if profile_started is not None:
                     observation, reward, cost, terminated, truncated, info = result
                     info = dict(info)
@@ -154,6 +167,33 @@ def _worker(
                         observation, reward, cost, terminated, truncated, info,
                     )
                 connection.send(result)
+            elif command == 'configure_terminal_lqr':
+                from rl_risk_sac.envs.terminal_lqr import TerminalLQR, TerminalLQRSettings
+                if terminal_lqr is not None:
+                    terminal_lqr.close()
+                terminal_lqr = TerminalLQR(env, TerminalLQRSettings(**payload))
+                connection.send(None)
+            elif command == 'configure_static_risk':
+                from rl_risk_sac.risk.static_gate import StaticRiskGate, RiskSettings
+                if risk_gate is not None:
+                    risk_gate.close()
+                options = dict(payload)
+                settings = RiskSettings(horizon_s=options.pop('horizon_s'))
+                risk_gate = StaticRiskGate(env, settings=settings, **options)
+                connection.send(risk_gate.contract)
+            elif command == 'assess_static_risk':
+                if risk_gate is None or current_observation is None:
+                    raise RuntimeError('static risk requires a configured gate and a current observation')
+                started = time.perf_counter()
+                result = risk_gate.assess(current_observation, payload)
+                result['threshold'] = risk_gate.threshold
+                result['seconds'] = time.perf_counter() - started
+                connection.send(result)
+            elif command == 'static_rl_gate_features':
+                from rl_risk_sac.risk.rl_gate import gate_features
+                if current_observation is None:
+                    raise RuntimeError('RL gate features require a current observation')
+                connection.send(gate_features(env, current_observation, **payload))
             elif command == "rng_state":
                 connection.send(env.rng.bit_generator.state)
             elif command == "pose_crossing_diagnostics":
@@ -162,6 +202,10 @@ def _worker(
                 connection.send(env.base_clearance_changes(payload))
             elif command == "set_mesh_clearance_diagnostics":
                 env.set_mesh_clearance_diagnostics(bool(payload))
+                connection.send(None)
+            elif command == 'set_training_diagnostics':
+                scene_replay.clear()
+                env.set_training_diagnostics(payload)
                 connection.send(None)
             elif command == "set_rng":
                 env.rng.bit_generator.state = payload
@@ -177,6 +221,10 @@ def _worker(
         connection.send(_WorkerFailure(type(error).__name__, str(error), traceback.format_exc()))
         raise
     finally:
+        if terminal_lqr is not None:
+            terminal_lqr.close()
+        if risk_gate is not None:
+            risk_gate.close()
         scene_replay.clear()
         env.close()
         connection.close()
@@ -186,6 +234,16 @@ class ParallelThesisEnvPool:
     """Process-isolated MuJoCo environments controlled by one learner process."""
 
     supports_base_clearance_step_context = True
+
+    def set_training_diagnostics(self, mode: str) -> None:
+        if mode not in {'full', 'minimal'}:
+            raise ValueError('training diagnostics must be full or minimal')
+        if self._pending_step_indices is not None:
+            raise RuntimeError('cannot change diagnostics during an environment step')
+        for connection in self.connections:
+            connection.send(('set_training_diagnostics', mode))
+        for index in range(len(self.connections)):
+            self._receive(index)
 
     def __init__(
         self,
@@ -319,12 +377,44 @@ class ParallelThesisEnvPool:
             self.connections[index].send(('export_static_scene', None))
         return {index: self._receive(index) for index in indices}
 
+    def export_reset_scenes(self, indices: Collection[int]) -> dict[int, bytes]:
+        if self._pending_step_indices is not None:
+            raise RuntimeError('cannot export scenes while a step is pending')
+        indices = tuple(indices)
+        for index in indices:
+            self.connections[index].send(('export_reset_scene', None))
+        return {index: self._receive(index) for index in indices}
+
+    def import_reset_scenes(self, packets: dict[int, bytes]) -> dict[int, tuple]:
+        if self._pending_step_indices is not None:
+            raise RuntimeError('cannot import scenes while a step is pending')
+        for index, packet in packets.items():
+            self.connections[index].send(('import_reset_scene', packet))
+        return {index: self._receive(index) for index in packets}
+
     def import_static_scenes(self, packets: dict[int, bytes]) -> dict[int, tuple]:
         if self._pending_step_indices is not None:
             raise RuntimeError('cannot import scenes while a step is pending')
         for index, packet in packets.items():
             self.connections[index].send(('import_static_scene', packet))
         return {index: self._receive(index) for index in packets}
+
+    def static_rl_gate_features_many(self, candidates: dict[int, dict]) -> dict[int, dict]:
+        """Read controller-aware features; never roll out or assess future risk."""
+        if self._pending_step_indices is not None:
+            raise RuntimeError('cannot read RL gate features while a step is pending')
+        for index, payload in candidates.items():
+            self.connections[index].send(('static_rl_gate_features', payload))
+        return {index: self._receive(index) for index in candidates}
+
+    def configure_terminal_lqr(self, settings: dict) -> None:
+        """Enable deployment refinement only in foreground execution workers."""
+        if self._pending_step_indices is not None:
+            raise RuntimeError('cannot configure terminal LQR while a step is pending')
+        for connection in self.connections:
+            connection.send(('configure_terminal_lqr', settings))
+        for index in range(len(self.connections)):
+            self._receive(index)
 
     def pose_crossing_diagnostics_many(
         self, indices: Collection[int],
@@ -441,6 +531,25 @@ class ParallelThesisEnvPool:
         for index in selected:
             self.connections[index].send(("rng_state", None))
         return {index: self._receive(index) for index in selected}
+
+    def configure_static_risk(self, checkpoint, *, mode, horizon_s, risk_checkpoint=None):
+        if self._pending_step_indices is not None:
+            raise RuntimeError('cannot configure risk while an environment step is pending')
+        options = dict(checkpoint=str(checkpoint), mode=mode, horizon_s=horizon_s,
+                       risk_checkpoint=None if risk_checkpoint is None else str(risk_checkpoint))
+        for connection in self.connections:
+            connection.send(('configure_static_risk', options))
+        contracts = [self._receive(index) for index in range(len(self))]
+        if any(contract != contracts[0] for contract in contracts):
+            raise RuntimeError('risk workers disagree on policy/execution contract')
+        return contracts[0]
+
+    def assess_static_risk_many(self, actions):
+        if self._pending_step_indices is not None:
+            raise RuntimeError('cannot assess risk while an environment step is pending')
+        for index, action in actions.items():
+            self.connections[index].send(('assess_static_risk', np.asarray(action, dtype=np.float32)))
+        return {index: self._receive(index) for index in actions}
 
     def set_rng_states(self, states: dict[int, dict[str, Any]]) -> None:
         for index, state in states.items():

@@ -114,6 +114,10 @@ class MuJoCoRobot:
         )
         return np.asarray(state[4], dtype=np.float32), np.asarray(state[5], dtype=np.float32)
 
+    def end_effector_position(self) -> np.ndarray:
+        return p.getLinkFramePosition(self._require_loaded(), self.tool_link_id,
+            physicsClientId=self.physics_client_id).astype(np.float32)
+
     def end_effector_kinematics(
         self,
     ) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:

@@ -2,12 +2,29 @@
 from unittest.mock import patch
 
 import pytest
+import numpy as np
 import torch
 from torch.distributions import Normal
 
 from test_bounded_residual_actions import config, observations
 from rl_risk_sac.algorithms.thesis_ppo import ThesisPPOAgent
 from rl_risk_sac.tasks.reference_reaching import REFERENCE_PPO_OBSERVATION_DIM
+
+
+@pytest.mark.parametrize('bounded', [True, False])
+def test_deterministic_candidates_preserve_exact_actions_and_skip_critic(bounded):
+    cfg = config()
+    agent = ThesisPPOAgent(REFERENCE_PPO_OBSERVATION_DIM, 6, cfg)
+    if not bounded:
+        agent.residual_action_limit = None
+    x = observations(agent, 31)
+    expected, _, _, policy = agent.act(x, deterministic=True)
+    base = agent.predict_base_actions(x)
+    with patch.object(agent, '_value_output', side_effect=AssertionError('unused Critic')):
+        actual, candidates = agent.deterministic_candidates(x)
+    np.testing.assert_array_equal(actual, expected)
+    np.testing.assert_array_equal(candidates['residual_actions'], policy['residual_actions'])
+    np.testing.assert_array_equal(candidates['base_actions'], base)
 
 
 @pytest.mark.parametrize('device', ['cpu', 'cuda:0'])

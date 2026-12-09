@@ -1,0 +1,36 @@
+# Additional 10M transitions from the archived motion_policy.pt; Base stays frozen.
+includes:
+  - paper_s1_target_clutter.yaml
+
+thesis:
+  target_scenes:
+    families: {side_entry: 0.075, between_objects: 0.045, staggered: 0.03,
+               frame: 0.10, front_shelf: 0.40, top_box: 0.10, multi_shelf: 0.25}
+    # Match the individually evaluated profiles; do not turn every structure
+    # into the default single-shelf size during mixed training.
+    family_parameters:
+      top_box:
+        opening_width_range_m: [0.60, 0.80]
+        depth_range_m: [0.60, 0.80]
+        opening_height_range_m: [0.22, 0.32]
+        target_depth_range_m: [0.04, 0.08]
+      multi_shelf:
+        opening_width_range_m: [0.50, 0.70]
+        opening_height_range_m: [0.36, 0.46]
+        depth_range_m: [0.32, 0.42]
+        target_depth_range_m: [0.06, 0.12]
+
+train:
+  total_steps: 10000000
+  num_envs: 16
+  rollout_length: 256
+  save_interval: 200000
+  update_log_interval: 1
+  resume_episode_fraction_min: 1.0
+
+ppo:
+  actor_lr: 1.0e-5
+  actor_lr_min: 5.0e-6
+  actor_lr_final: 5.0e-6
+  critic_lr: 4.0e-5
+  critic_lr_final: 2.0e-5

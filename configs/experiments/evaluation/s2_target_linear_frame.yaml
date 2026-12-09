@@ -1,0 +1,17 @@
+# Fixed family; retain training dimensions, shapes, counts and dynamic prediction.
+includes:
+- ../paper_s2_target_linear_supply8_finetune10m.yaml
+thesis:
+  target_scenes:
+    families:
+      side_entry: 0.0
+      between_objects: 0.0
+      staggered: 0.0
+      frame: 1.0
+      front_shelf: 0.0
+      top_box: 0.0
+      multi_shelf: 0.0
+train:
+  environment_diagnostics: full
+  target_scene_prefetch:
+    enabled: false

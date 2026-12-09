@@ -1,0 +1,13 @@
+# Zero-shot adapter: retain the frozen S1 architecture and execution contract.
+# A static target template is reset first, then exactly one timed mover is added.
+thesis:
+  obstacle_speed: 0.05
+  dynamic_prediction:
+    enabled: true
+    mode: lstm
+    checkpoint: outputs/base_models/s2_obstacle_lstm_frozen_v1/obstacle_lstm_frozen.pt
+    device: cpu
+    margin_m: 0.005
+    history_sample_hz: 30.0
+    history_length: 10
+    horizon_fractions: [0.3333333333333333, 0.6666666666666666, 1.0]

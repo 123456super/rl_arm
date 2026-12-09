@@ -46,6 +46,27 @@ def test_native_pairs_and_scalar_fallback_match_each_kernel_call(dtype):
     assert not plan.first.flags.writeable and not plan.second.flags.writeable
 
 
+def test_native_column_minima_preserve_pair_rounding_and_fallback():
+    model = mujoco.MjModel.from_xml_string('''<mujoco><worldbody>
+      <geom type="capsule" size=".1 .2"/>
+      <geom type="box" size=".1 .1 .1" pos=".05 0 0"/>
+      <geom type="sphere" size=".1" pos="1 0 0"/>
+      </worldbody></mujoco>''')
+    data = mujoco.MjData(model)
+    mujoco.mj_forward(model, data)
+    plan = distance_pairs.DistancePairs([0, 1, 0, 2], [1, 0, 2, 1], model.ngeom,
+                                       dtype=np.float32)
+    for cutoff in (.03, .2, 100.):
+        expected = plan.evaluate(model, data, cutoff).reshape(2, 2).min(axis=0)
+        np.testing.assert_array_equal(plan.minimum_columns(model, data, cutoff, 2), expected)
+        with patch.object(distance_pairs, '_native_library', return_value=None):
+            np.testing.assert_array_equal(plan.minimum_columns(model, data, cutoff, 2), expected)
+    empty = distance_pairs.DistancePairs([], [], model.ngeom, dtype=np.float32)
+    np.testing.assert_array_equal(empty.minimum_columns(model, data, 100., 2), [np.inf, np.inf])
+    with pytest.raises(ValueError, match='rectangular'):
+        plan.minimum_columns(model, data, 100., 3)
+
+
 @pytest.mark.parametrize('first,second', [([-1], [0]), ([0], [0]), ([0], [3]), ([[0]], [[1]]), ([0], [])])
 def test_pair_plans_validate_ids_before_entering_native_code(first, second):
     with pytest.raises(ValueError):
@@ -56,6 +77,10 @@ def test_prepared_obbs_are_owned_and_switch_safely_with_mutable_queries(env):
     obbs = [tuple(np.array(v, copy=True) for v in env._policy_obstacle_obb(i)) for i in range(2)]
     prepared = sim.prepareEnvelopeObbs(obbs)
     first = sim.nativeEnvelopeDistances(prepared, physicsClientId=env.client_id)
+    reduced, plane = sim.nativeEnvelopeDistances(prepared, minimumOnly=True,
+                                                physicsClientId=env.client_id)
+    np.testing.assert_array_equal(reduced, first[0].min(axis=0))
+    np.testing.assert_array_equal(plane, first[1])
     obbs[0][0][0] += .1
     assert prepared.boxes[0][0][0] != obbs[0][0][0]
     sim.nativeEnvelopeDistances(obbs, physicsClientId=env.client_id)

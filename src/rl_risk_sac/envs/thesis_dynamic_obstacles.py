@@ -8,6 +8,11 @@ from rl_risk_sac.simulation import mujoco_backend as p
 from rl_risk_sac.envs.thesis_obstacles import _swept_obb_envelope
 
 
+def _array_cache_key(value) -> tuple:
+    array = np.asarray(value)
+    return array.dtype.str, array.shape, array.tobytes()
+
+
 class DynamicObstacleMixin:
     def _advance_obstacle(self) -> None:
         if self.obstacle_id is None or not np.any(self.obstacle_dynamic_mask):
@@ -18,40 +23,59 @@ class DynamicObstacleMixin:
         ):
             raise RuntimeError("dynamic obstacle motion state is incomplete")
         self.dynamic_motion_time += self.physics_dt
-        angles = (
-            self.dynamic_motion_phases
-            + self.dynamic_motion_angular_frequencies * self.dynamic_motion_time
-        )
-        offsets = (
-            self.dynamic_motion_directions
-            * self.dynamic_motion_amplitudes[:, None]
-            * np.cos(angles)[:, None]
-        )
-        velocities = (
-            -self.dynamic_motion_directions
-            * (
-                self.dynamic_motion_amplitudes
-                * self.dynamic_motion_angular_frequencies
-                * np.sin(angles)
-            )[:, None]
-        )
-        next_positions = (
-            self.dynamic_motion_centers + offsets
-        ).astype(np.float32)
-        self.obstacle_positions[self.obstacle_dynamic_mask] = next_positions[
-            self.obstacle_dynamic_mask
-        ]
-        self.obstacle_velocities[self.obstacle_dynamic_mask] = velocities[
-            self.obstacle_dynamic_mask
-        ].astype(np.float32)
+        linear = (self.dynamic_motion_angular_frequencies == 0) & self.obstacle_dynamic_mask
+        if np.array_equal(linear, self.obstacle_dynamic_mask):
+            # Same float32 operations as the former linear override, without
+            # computing unused sine/cosine motion for the static structure.
+            velocity = (self.dynamic_motion_directions[linear]
+                        * self.dynamic_motion_amplitudes[linear, None])
+            self.obstacle_positions[linear] = (self.dynamic_motion_centers[linear]
+                                              + velocity * self.dynamic_motion_time)
+            self.obstacle_velocities[linear] = velocity
+        else:
+            angles = (
+                self.dynamic_motion_phases
+                + self.dynamic_motion_angular_frequencies * self.dynamic_motion_time
+            )
+            offsets = (
+                self.dynamic_motion_directions
+                * self.dynamic_motion_amplitudes[:, None]
+                * np.cos(angles)[:, None]
+            )
+            velocities = (
+                -self.dynamic_motion_directions
+                * (
+                    self.dynamic_motion_amplitudes
+                    * self.dynamic_motion_angular_frequencies
+                    * np.sin(angles)
+                )[:, None]
+            )
+            next_positions = (
+                self.dynamic_motion_centers + offsets
+            ).astype(np.float32)
+            linear = (self.dynamic_motion_angular_frequencies == 0) & self.obstacle_dynamic_mask
+            if np.any(linear):
+                velocities[linear] = (self.dynamic_motion_directions[linear]
+                                      * self.dynamic_motion_amplitudes[linear, None])
+                next_positions[linear] = (self.dynamic_motion_centers[linear]
+                                          + velocities[linear] * self.dynamic_motion_time)
+            self.obstacle_positions[self.obstacle_dynamic_mask] = next_positions[
+                self.obstacle_dynamic_mask
+            ]
+            self.obstacle_velocities[self.obstacle_dynamic_mask] = velocities[
+                self.obstacle_dynamic_mask
+            ].astype(np.float32)
         self._sync_primary_obstacle()
-        for body_id, position, velocity, quaternion in zip(
+        for body_id, position, velocity, quaternion, active in zip(
             self._obstacle_body_ids,
             self.obstacle_positions,
             self.obstacle_velocities,
             self.obstacle_quaternions,
+            self.obstacle_dynamic_mask,
             strict=True,
         ):
+            if not active:
+                continue
             p.resetBasePositionAndOrientation(
                 body_id,
                 position.tolist(),
@@ -123,11 +147,13 @@ class DynamicObstacleMixin:
         if self.dynamic_predictor is None:
             raise RuntimeError("LSTM obstacle predictor is not initialized")
         history = self.dynamic_position_history[obstacle_index]
-        timestamps = np.asarray([item[0] for item in history], dtype=np.float32)
-        positions = np.asarray([item[1] for item in history], dtype=np.float32)
-        history_timestamp = float(timestamps[-1])
+        # Preserve the original float32 timestamp key without rebuilding the
+        # full history on the many queries between tracker samples.
+        history_timestamp = float(np.float32(history[-1][0]))
         cached = self._dynamic_prediction_cache.get(obstacle_index)
         if cached is None or cached[0] != history_timestamp:
+            timestamps = np.asarray([item[0] for item in history], dtype=np.float32)
+            positions = np.asarray([item[1] for item in history], dtype=np.float32)
             future = self.dynamic_predictor.predict(timestamps, positions)
             self._dynamic_prediction_cache[obstacle_index] = (
                 history_timestamp, future.copy()
@@ -142,6 +168,33 @@ class DynamicObstacleMixin:
         self, obstacle_index: int
     ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
         positions = self._predicted_obstacle_positions(obstacle_index)
+        start = self.dynamic_prediction_window_start_s
+        shifted = bool(start > 0 and self.dynamic_prediction_enabled
+                       and self.obstacle_dynamic_mask[obstacle_index])
+        if shifted:
+            if len(positions) != len(self.dynamic_prediction_times) + 1:
+                raise ValueError('shifted sweep requires all future prediction knots')
+        # The current centre affects interpolation only before the first
+        # future knot. In the shifted 0.2 s window it is outside the sweep,
+        # so moving it must not defeat reuse of unchanged future predictions.
+        effective = (positions[1:] if shifted and start >= float(self.dynamic_prediction_times[0])
+                     else positions)
+        key = (shifted, start, _array_cache_key(effective),
+               _array_cache_key(self.dynamic_prediction_times),
+               _array_cache_key(self.obstacle_half_extents_all[obstacle_index]),
+               _array_cache_key(self.obstacle_quaternions[obstacle_index]),
+               _array_cache_key(self.dynamic_prediction_margin))
+        cache = getattr(self, '_dynamic_envelope_cache', None)
+        if cache is None:
+            # Old scene/checkpoint snapshots have no derived sweep cache.
+            cache = self._dynamic_envelope_cache = {}
+        cached = cache.get(obstacle_index)
+        if cached is not None and cached[0] == key:
+            return tuple(value.copy() for value in cached[1])
+        if shifted:
+            times = np.r_[0., self.dynamic_prediction_times]
+            boundary = np.array([np.interp(start, times, positions[:, axis]) for axis in range(3)])
+            positions = np.vstack([boundary, positions[times > start]]).astype(np.float32)
         center, half_extents = _swept_obb_envelope(
             positions,
             self.obstacle_half_extents_all[obstacle_index],
@@ -150,5 +203,6 @@ class DynamicObstacleMixin:
         half_extents = (
             half_extents + self.dynamic_prediction_margin
         ).astype(np.float32)
+        cache[obstacle_index] = (key, (center.copy(), half_extents.copy(), positions.copy()))
         return center, half_extents, positions
 

@@ -56,6 +56,10 @@ class GoalSamplingMixin:
             return None
         if x * x + y * y < 0.09 or z < 0.05:
             return None
+        if getattr(self, 'target_scenes_enabled', False):
+            from rl_risk_sac.envs.target_scenes import target_goal_height_valid
+            if not target_goal_height_valid(self, np.array([x, y, z])):
+                return None
         return np.asarray([x, y, z], dtype=np.float32)
 
     def _reset_fixed_initial_state(self) -> None:

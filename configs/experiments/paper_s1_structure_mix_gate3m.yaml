@@ -1,0 +1,16 @@
+# Fresh gate over the updated/frozen motion policy. Pass its checkpoint on CLI.
+includes:
+  - paper_s1_rl_gate.yaml
+  - paper_s1_structure_mix_finetune10m.yaml
+
+thesis:
+  terminate_on_collision: true
+
+train:
+  static_gate:
+    # No fallback to a stale motion policy after Residual fine tuning.
+    frozen_checkpoint: null
+    steps: 3000000
+    num_envs: 16
+    rollout_length: 128
+    scene_seed_start: 81001

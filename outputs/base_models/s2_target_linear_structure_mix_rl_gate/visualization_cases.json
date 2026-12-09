@@ -1,0 +1,51 @@
+[
+  {
+    "family": "side_entry",
+    "seed": 41603,
+    "success": true,
+    "config": "configs/side_entry.json",
+    "source": "evaluations/hybrid_side_entry.csv"
+  },
+  {
+    "family": "between_objects",
+    "seed": 41823,
+    "success": true,
+    "config": "configs/between_objects.json",
+    "source": "evaluations/hybrid_between_objects.csv"
+  },
+  {
+    "family": "staggered",
+    "seed": 41463,
+    "success": true,
+    "config": "configs/staggered.json",
+    "source": "evaluations/hybrid_staggered.csv"
+  },
+  {
+    "family": "frame",
+    "seed": 41420,
+    "success": true,
+    "config": "configs/frame.json",
+    "source": "evaluations/hybrid_frame.csv"
+  },
+  {
+    "family": "front_shelf",
+    "seed": 41383,
+    "success": true,
+    "config": "configs/front_shelf.json",
+    "source": "evaluations/hybrid_front_shelf.csv"
+  },
+  {
+    "family": "top_box",
+    "seed": 41520,
+    "success": true,
+    "config": "configs/top_box.json",
+    "source": "evaluations/hybrid_top_box.csv"
+  },
+  {
+    "family": "multi_shelf",
+    "seed": 41166,
+    "success": true,
+    "config": "configs/multi_shelf.json",
+    "source": "evaluations/hybrid_multi_shelf.csv"
+  }
+]

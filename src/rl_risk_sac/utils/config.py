@@ -12,6 +12,10 @@ from rl_risk_sac.utils.runtime_config import RuntimeConfig
 from rl_risk_sac.utils.obstacle_counts import hybrid_static_count_distribution, dynamic_obstacle_count, dynamic_active_count
 from rl_risk_sac.envs.scene_prefetch import validate_scene_prefetch
 from rl_risk_sac.simulation.obstacle_primitives import shape_probabilities, box_rehearsal_probability
+from rl_risk_sac.envs.generalization_scenes import validate_generalization_scenes
+from rl_risk_sac.envs.target_scenes import validate_target_scenes
+from rl_risk_sac.envs.target_dynamic_scenes import validate_target_dynamic_scenes
+from rl_risk_sac.envs.target_scene_prefetch import validate_target_scene_prefetch
 
 
 def load_config(path: str | Path) -> dict[str, Any]:
@@ -67,6 +71,10 @@ def validate_config(config: dict[str, Any]) -> None:
     if unknown:
         raise KeyError(f"obsolete or unknown top-level config sections: {sorted(unknown)}")
     simulation = config.get("thesis", {})
+    validate_generalization_scenes(config)
+    validate_target_scenes(config)
+    validate_target_dynamic_scenes(config)
+    validate_target_scene_prefetch(config)
     shape_probabilities(simulation.get("static_obstacle_shape_probabilities"))
     if simulation.get('dynamic_endpoint_clearance_scope', 'full_path') not in {'full_path', 'current'}:
         raise ValueError('dynamic_endpoint_clearance_scope must be full_path or current')
@@ -485,6 +493,15 @@ def validate_config(config: dict[str, Any]) -> None:
         raise ValueError("ppo.hidden_dims must contain two positive widths")
 
     train = config["train"]
+    diagnostics = train.get('environment_diagnostics', 'full')
+    if diagnostics not in {'full', 'minimal'}:
+        raise ValueError('train.environment_diagnostics must be full or minimal')
+    if diagnostics == 'minimal' and (
+            thesis['simple_reaching_mode'] or proximity_mode != 'clearance_margin_envelope'
+            or not process_minimum
+            or reward.get('reference_clearance_improvement_weight', 0.) != 0
+            or reward.get('reference_clearance_degradation_weight', 0.) != 0):
+        raise ValueError('minimal diagnostics requires process-envelope rewards without clearance progress')
     validate_scene_prefetch(config)
     if int(train.get("scene_reset_max_attempts", 16)) < 1:
         raise ValueError("train.scene_reset_max_attempts must be positive")
@@ -494,6 +511,11 @@ def validate_config(config: dict[str, Any]) -> None:
     _positive(train["stage_transfer_action_std"], "train.stage_transfer_action_std")
 
     dynamic = thesis.get("dynamic_prediction", {})
+    start = float(dynamic.get('window_start_s', 0.))
+    if (not np.isfinite(start) or start < 0
+            or (start > 0 and (not dynamic.get('enabled', False)
+                              or start >= float(thesis['control_dt']) * 1.05))):
+        raise ValueError('dynamic prediction window start must precede the enabled prediction horizon')
     if dynamic.get("enabled", False):
         _require(
             config,

@@ -1,0 +1,15 @@
+includes:
+  - paper_s2_target_linear_fast_finetune10m.yaml
+
+train:
+  # Reward-envelope gaps and physical contacts stay at every physics substep.
+  # Handcrafted TTC/risk/cost and physical-mesh sweep logs are unmeasured;
+  # evaluation/visualization keep full diagnostics unless explicitly enabled.
+  environment_diagnostics: minimal
+  target_scene_prefetch:
+    num_workers: 8
+    capacity: 48
+    cpu_ids: [4, 10, 16, 22, 5, 11, 17, 23]
+    # All tasks in each fixed 16-task block must eventually be consumed.
+    # Only readiness order within that block is adaptive.
+    block_size: 16

@@ -62,6 +62,10 @@ def _native_library():
         for name in ('rr_distances_f32', 'rr_distances_f64'):
             function = getattr(native, name)
             function.argtypes, function.restype = arguments, None
+        native.rr_closest_f64.argtypes = arguments + [ctypes.c_void_p]
+        native.rr_closest_f64.restype = None
+        native.rr_min_columns_f32.argtypes = arguments[:5] + [ctypes.c_int] + arguments[5:]
+        native.rr_min_columns_f32.restype = None
         return native
     except (OSError, RuntimeError, StopIteration, subprocess.SubprocessError) as error:
         _native_error = str(error)
@@ -104,4 +108,41 @@ class DistancePairs:
             function = native.rr_distances_f32 if self.dtype == np.dtype('float32') else native.rr_distances_f64
             function(model._address, data._address, self.first.ctypes.data, self.second.ctypes.data,
                      len(output), cutoff, output.ctypes.data)
+        return output
+
+    def evaluate_contacts(self, model, data, cutoff):
+        """Double-precision distances and nearest points, in identical pair order."""
+        if model.ngeom != self.ngeom:
+            raise ValueError('distance plan does not match model topology')
+        distances = np.empty(len(self.first), dtype=np.float64)
+        fromto = np.zeros((len(self.first), 6), dtype=np.float64)
+        if len(distances):
+            native = _native_library()
+            if native is None:
+                for i, (first, second) in enumerate(zip(self.first, self.second)):
+                    distances[i] = mujoco.mj_geomDistance(
+                        model, data, int(first), int(second), cutoff, fromto[i])
+            else:
+                native.rr_closest_f64(
+                    model._address, data._address, self.first.ctypes.data,
+                    self.second.ctypes.data, len(distances), cutoff,
+                    distances.ctypes.data, fromto.ctypes.data)
+        return distances, fromto
+
+    def minimum_columns(self, model, data, cutoff, columns):
+        """Return float32 column minima without allocating the pair matrix."""
+        if model.ngeom != self.ngeom:
+            raise ValueError('distance plan does not match model topology')
+        if (self.dtype != np.dtype('float32') or not isinstance(columns, (int, np.integer))
+                or columns < 1 or len(self.first) % columns):
+            raise ValueError('column minima require a float32 rectangular pair plan')
+        native = _native_library()
+        if native is None:
+            values = self.evaluate(model, data, cutoff).reshape(-1, columns)
+            return (values.min(axis=0) if len(values)
+                    else np.full(columns, np.inf, dtype=np.float32))
+        output = np.empty(columns, dtype=np.float32)
+        native.rr_min_columns_f32(model._address, data._address,
+            self.first.ctypes.data, self.second.ctypes.data, len(self.first),
+            columns, cutoff, output.ctypes.data)
         return output

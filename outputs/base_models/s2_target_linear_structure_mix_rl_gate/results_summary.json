@@ -1,0 +1,1806 @@
+{
+  "evaluation": "deterministic",
+  "episodes_per_group": 1000,
+  "groups_count": 14,
+  "total_episodes": 14000,
+  "seed_first": 41001,
+  "seed_last": 42000,
+  "success_criterion": {
+    "collision_free": true,
+    "joint_limit_free": true,
+    "final_hold_steps": 5,
+    "position_m": 0.005,
+    "orientation_rad": 0.05,
+    "decision_period_s": 0.4,
+    "episode_steps": 100
+  },
+  "model_steps": {
+    "motion_policy": 54931584,
+    "gate": 3000000
+  },
+  "dynamic": {
+    "objects": 1,
+    "motion": "one_way_linear",
+    "speed_m_s": 0.05,
+    "prediction_window_start_s": 0.2,
+    "prediction_window_end_s": 0.4166666567325592
+  },
+  "aggregate": {
+    "static": {
+      "n": 7000,
+      "success": 6830,
+      "success_rate": 0.9757142857142858,
+      "collision": 164,
+      "collision_rate": 0.023428571428571427,
+      "noncollision_failure": 6,
+      "collision_share_of_failures": 0.9647058823529412,
+      "success_position_mm": {
+        "n": 6830,
+        "mean": 1.400410639901114,
+        "p50": 1.365708652883768,
+        "p95": 2.470145910046994,
+        "max": 4.687878768891096
+      },
+      "success_orientation_deg": {
+        "n": 6830,
+        "mean": 0.315496822691869,
+        "p50": 0.3042589674691367,
+        "p95": 0.511980588158055,
+        "max": 1.498239987369555
+      },
+      "switches": {
+        "n": 7000,
+        "mean": 7.739,
+        "p50": 7.0,
+        "p95": 19.0,
+        "max": 75.0
+      },
+      "success_switches": {
+        "n": 6830,
+        "mean": 7.52108345534407,
+        "p50": 7.0,
+        "p95": 19.0,
+        "max": 53.0
+      },
+      "failed_switches": {
+        "n": 170,
+        "mean": 16.49411764705882,
+        "p50": 4.0,
+        "p95": 66.0,
+        "max": 75.0
+      },
+      "self_collision_count": 1,
+      "obstacle_collision_count": 163,
+      "environment_collision_count": 0,
+      "joint_limit_count": 0
+    },
+    "hybrid": {
+      "n": 7000,
+      "success": 5758,
+      "success_rate": 0.8225714285714286,
+      "collision": 1172,
+      "collision_rate": 0.16742857142857143,
+      "noncollision_failure": 70,
+      "collision_share_of_failures": 0.9436392914653784,
+      "success_position_mm": {
+        "n": 5758,
+        "mean": 1.3919423247643585,
+        "p50": 1.344434975180775,
+        "p95": 2.4121347814798355,
+        "max": 4.423215053975582
+      },
+      "success_orientation_deg": {
+        "n": 5758,
+        "mean": 0.29206079230497334,
+        "p50": 0.2693265652687015,
+        "p95": 0.5001904997077218,
+        "max": 0.981913437888028
+      },
+      "switches": {
+        "n": 7000,
+        "mean": 9.619,
+        "p50": 9.0,
+        "p95": 23.0,
+        "max": 75.0
+      },
+      "success_switches": {
+        "n": 5758,
+        "mean": 10.61879124696075,
+        "p50": 9.0,
+        "p95": 23.0,
+        "max": 45.0
+      },
+      "failed_switches": {
+        "n": 1242,
+        "mean": 4.9838969404186795,
+        "p50": 2.0,
+        "p95": 17.0,
+        "max": 75.0
+      },
+      "self_collision_count": 171,
+      "obstacle_collision_count": 1000,
+      "environment_collision_count": 1,
+      "joint_limit_count": 0
+    },
+    "static_clutter": {
+      "episodes": 3000,
+      "success": 2937,
+      "success_rate": 0.979,
+      "collision_rate": 0.021
+    },
+    "hybrid_clutter": {
+      "episodes": 3000,
+      "success": 2209,
+      "success_rate": 0.7363333333333333,
+      "collision_rate": 0.256
+    },
+    "static_structure": {
+      "episodes": 4000,
+      "success": 3893,
+      "success_rate": 0.97325,
+      "collision_rate": 0.02525
+    },
+    "hybrid_structure": {
+      "episodes": 4000,
+      "success": 3549,
+      "success_rate": 0.88725,
+      "collision_rate": 0.101
+    }
+  },
+  "groups": [
+    {
+      "scene": "static",
+      "family": "side_entry",
+      "episodes": 1000,
+      "success_count": 977,
+      "success_rate": 0.977,
+      "collision_count": 23,
+      "collision_rate": 0.023,
+      "noncollision_failure_count": 0,
+      "safe_final_count": 977,
+      "success_position_mm": {
+        "n": 977,
+        "mean": 1.507191139421337,
+        "p50": 1.4551515923812985,
+        "p95": 2.6256348006427284,
+        "max": 3.954754676669836
+      },
+      "success_orientation_deg": {
+        "n": 977,
+        "mean": 0.2951972101398188,
+        "p50": 0.2674074822151263,
+        "p95": 0.5064398720022749,
+        "max": 0.6496992265175431
+      },
+      "success_first_arrival_s": {
+        "n": 977,
+        "mean": 14.949437052200617,
+        "p50": 14.4,
+        "p95": 21.6,
+        "max": 30.400000000000002
+      },
+      "switches": {
+        "n": 1000,
+        "mean": 10.646,
+        "p50": 9.0,
+        "p95": 23.0,
+        "max": 56.0
+      },
+      "success_switches": {
+        "n": 977,
+        "mean": 10.563971340839304,
+        "p50": 9.0,
+        "p95": 23.0,
+        "max": 41.0
+      },
+      "failed_switches": {
+        "n": 23,
+        "mean": 14.130434782608695,
+        "p50": 3.0,
+        "p95": 49.699999999999996,
+        "max": 56.0
+      },
+      "residual_active": {
+        "n": 1000,
+        "mean": 0.15300174333363484,
+        "p50": 0.14,
+        "p95": 0.24,
+        "max": 1.0
+      },
+      "success_entry_crossed": 0,
+      "success_negative_envelope_count": 7,
+      "sampling_seconds": {
+        "n": 1000,
+        "mean": 0.02975908940890804,
+        "p50": 0.01237604720517993,
+        "p95": 0.11221967698074858,
+        "max": 0.5983531791716814
+      },
+      "sampling_attempts": {
+        "n": 1000,
+        "mean": 1.384,
+        "p50": 1.0,
+        "p95": 3.0,
+        "max": 16.0
+      },
+      "success_joint_speed_deg_s": {
+        "n": 977,
+        "mean": 16.13953472555706,
+        "p50": 16.669585518509283,
+        "p95": 22.398624226382545,
+        "max": 25.85047649893572
+      },
+      "success_joint_accel_deg_s2": {
+        "n": 977,
+        "mean": 57.96617034697692,
+        "p50": 59.670581645982395,
+        "p95": 79.15672202724606,
+        "max": 102.65507945151535
+      },
+      "success_tcp_speed_m_s": {
+        "n": 977,
+        "mean": 0.139139268726507,
+        "p50": 0.13730266690254211,
+        "p95": 0.1880196541547775,
+        "max": 0.24058650434017181
+      },
+      "self_collision_count": 0,
+      "obstacle_collision_count": 23,
+      "environment_collision_count": 0,
+      "joint_limit_count": 0
+    },
+    {
+      "scene": "static",
+      "family": "between_objects",
+      "episodes": 1000,
+      "success_count": 992,
+      "success_rate": 0.992,
+      "collision_count": 8,
+      "collision_rate": 0.008,
+      "noncollision_failure_count": 0,
+      "safe_final_count": 992,
+      "success_position_mm": {
+        "n": 992,
+        "mean": 1.4732502478812919,
+        "p50": 1.4449387090280652,
+        "p95": 2.581701742019504,
+        "max": 3.4879138693213463
+      },
+      "success_orientation_deg": {
+        "n": 992,
+        "mean": 0.2770829366703659,
+        "p50": 0.25209269065186357,
+        "p95": 0.5108606559136701,
+        "max": 0.6336102890407549
+      },
+      "success_first_arrival_s": {
+        "n": 992,
+        "mean": 9.776612903225807,
+        "p50": 8.8,
+        "p95": 16.979999999999972,
+        "max": 25.6
+      },
+      "switches": {
+        "n": 1000,
+        "mean": 5.225,
+        "p50": 5.0,
+        "p95": 15.0,
+        "max": 25.0
+      },
+      "success_switches": {
+        "n": 992,
+        "mean": 5.207661290322581,
+        "p50": 5.0,
+        "p95": 15.0,
+        "max": 25.0
+      },
+      "failed_switches": {
+        "n": 8,
+        "mean": 7.375,
+        "p50": 4.5,
+        "p95": 18.9,
+        "max": 21.0
+      },
+      "residual_active": {
+        "n": 1000,
+        "mean": 0.05957376931342449,
+        "p50": 0.04,
+        "p95": 0.16049999999999956,
+        "max": 1.0
+      },
+      "success_entry_crossed": 0,
+      "success_negative_envelope_count": 5,
+      "sampling_seconds": {
+        "n": 1000,
+        "mean": 0.03400577738881111,
+        "p50": 0.011758358916267753,
+        "p95": 0.12987579309847197,
+        "max": 1.9228840190917253
+      },
+      "sampling_attempts": {
+        "n": 1000,
+        "mean": 1.506,
+        "p50": 1.0,
+        "p95": 3.0,
+        "max": 47.0
+      },
+      "success_joint_speed_deg_s": {
+        "n": 992,
+        "mean": 13.09536411418159,
+        "p50": 12.011328202668889,
+        "p95": 20.750876947610106,
+        "max": 24.433234444272877
+      },
+      "success_joint_accel_deg_s2": {
+        "n": 992,
+        "mean": 54.09313840982579,
+        "p50": 51.88583085077805,
+        "p95": 82.98103032090083,
+        "max": 117.63910149513877
+      },
+      "success_tcp_speed_m_s": {
+        "n": 992,
+        "mean": 0.13616267630394788,
+        "p50": 0.13371999561786652,
+        "p95": 0.18021766692399976,
+        "max": 0.22417213022708893
+      },
+      "self_collision_count": 0,
+      "obstacle_collision_count": 8,
+      "environment_collision_count": 0,
+      "joint_limit_count": 0
+    },
+    {
+      "scene": "static",
+      "family": "staggered",
+      "episodes": 1000,
+      "success_count": 968,
+      "success_rate": 0.968,
+      "collision_count": 32,
+      "collision_rate": 0.032,
+      "noncollision_failure_count": 0,
+      "safe_final_count": 968,
+      "success_position_mm": {
+        "n": 968,
+        "mean": 1.5156262506032603,
+        "p50": 1.4549490879289806,
+        "p95": 2.643710852134973,
+        "max": 3.882019780576229
+      },
+      "success_orientation_deg": {
+        "n": 968,
+        "mean": 0.30011662435754505,
+        "p50": 0.2741455972334761,
+        "p95": 0.5128416615689824,
+        "max": 0.6601764699000782
+      },
+      "success_first_arrival_s": {
+        "n": 968,
+        "mean": 14.786776859504135,
+        "p50": 14.4,
+        "p95": 21.459999999999994,
+        "max": 28.8
+      },
+      "switches": {
+        "n": 1000,
+        "mean": 10.406,
+        "p50": 9.0,
+        "p95": 23.0,
+        "max": 56.0
+      },
+      "success_switches": {
+        "n": 968,
+        "mean": 10.272727272727273,
+        "p50": 9.0,
+        "p95": 21.0,
+        "max": 41.0
+      },
+      "failed_switches": {
+        "n": 32,
+        "mean": 14.4375,
+        "p50": 9.0,
+        "p95": 48.349999999999994,
+        "max": 56.0
+      },
+      "residual_active": {
+        "n": 1000,
+        "mean": 0.1516184139582577,
+        "p50": 0.13,
+        "p95": 0.25,
+        "max": 1.0
+      },
+      "success_entry_crossed": 0,
+      "success_negative_envelope_count": 8,
+      "sampling_seconds": {
+        "n": 1000,
+        "mean": 0.03997624463122338,
+        "p50": 0.013842600164934993,
+        "p95": 0.15178502404596655,
+        "max": 1.129525053780526
+      },
+      "sampling_attempts": {
+        "n": 1000,
+        "mean": 1.57,
+        "p50": 1.0,
+        "p95": 3.0499999999999545,
+        "max": 26.0
+      },
+      "success_joint_speed_deg_s": {
+        "n": 968,
+        "mean": 15.828260171613268,
+        "p50": 16.037825463681664,
+        "p95": 22.054498293165604,
+        "max": 25.85161714052711
+      },
+      "success_joint_accel_deg_s2": {
+        "n": 968,
+        "mean": 57.89956111450443,
+        "p50": 59.31609482805874,
+        "p95": 77.83502919642984,
+        "max": 102.65507945151535
+      },
+      "success_tcp_speed_m_s": {
+        "n": 968,
+        "mean": 0.13802108748177114,
+        "p50": 0.13627510517835617,
+        "p95": 0.18477077335119246,
+        "max": 0.23041459918022156
+      },
+      "self_collision_count": 0,
+      "obstacle_collision_count": 32,
+      "environment_collision_count": 0,
+      "joint_limit_count": 0
+    },
+    {
+      "scene": "static",
+      "family": "frame",
+      "episodes": 1000,
+      "success_count": 943,
+      "success_rate": 0.943,
+      "collision_count": 54,
+      "collision_rate": 0.054,
+      "noncollision_failure_count": 3,
+      "safe_final_count": 943,
+      "success_position_mm": {
+        "n": 943,
+        "mean": 1.2808809940131507,
+        "p50": 1.244487939402461,
+        "p95": 2.262765378691256,
+        "max": 3.430076874792576
+      },
+      "success_orientation_deg": {
+        "n": 943,
+        "mean": 0.2927021498004223,
+        "p50": 0.2796625758138481,
+        "p95": 0.4902430975778798,
+        "max": 0.9697430012824172
+      },
+      "success_first_arrival_s": {
+        "n": 943,
+        "mean": 10.366065747613998,
+        "p50": 9.200000000000001,
+        "p95": 19.55999999999999,
+        "max": 34.4
+      },
+      "switches": {
+        "n": 1000,
+        "mean": 6.852,
+        "p50": 3.0,
+        "p95": 21.0,
+        "max": 75.0
+      },
+      "success_switches": {
+        "n": 943,
+        "mean": 6.001060445387062,
+        "p50": 3.0,
+        "p95": 17.0,
+        "max": 53.0
+      },
+      "failed_switches": {
+        "n": 57,
+        "mean": 20.92982456140351,
+        "p50": 6.0,
+        "p95": 66.0,
+        "max": 75.0
+      },
+      "residual_active": {
+        "n": 1000,
+        "mean": 0.0988599859354633,
+        "p50": 0.06,
+        "p95": 0.3,
+        "max": 1.0
+      },
+      "success_entry_crossed": 166,
+      "success_negative_envelope_count": 13,
+      "sampling_seconds": {
+        "n": 1000,
+        "mean": 0.014857423223089427,
+        "p50": 0.011419470887631178,
+        "p95": 0.031492630764842024,
+        "max": 0.08188489126041532
+      },
+      "sampling_attempts": {
+        "n": 1000,
+        "mean": 1.296,
+        "p50": 1.0,
+        "p95": 2.0499999999999545,
+        "max": 6.0
+      },
+      "success_joint_speed_deg_s": {
+        "n": 943,
+        "mean": 15.083504863407844,
+        "p50": 14.646654241080759,
+        "p95": 21.91191775273213,
+        "max": 24.3470408720419
+      },
+      "success_joint_accel_deg_s2": {
+        "n": 943,
+        "mean": 63.46368340957586,
+        "p50": 63.52639418718385,
+        "p95": 87.08430744592103,
+        "max": 108.90941537260431
+      },
+      "success_tcp_speed_m_s": {
+        "n": 943,
+        "mean": 0.1332416399041327,
+        "p50": 0.13164405524730682,
+        "p95": 0.18378415405750273,
+        "max": 0.21924345195293427
+      },
+      "self_collision_count": 1,
+      "obstacle_collision_count": 53,
+      "environment_collision_count": 0,
+      "joint_limit_count": 0
+    },
+    {
+      "scene": "static",
+      "family": "front_shelf",
+      "episodes": 1000,
+      "success_count": 970,
+      "success_rate": 0.97,
+      "collision_count": 27,
+      "collision_rate": 0.027,
+      "noncollision_failure_count": 3,
+      "safe_final_count": 970,
+      "success_position_mm": {
+        "n": 970,
+        "mean": 1.2079991924035791,
+        "p50": 1.165477093309164,
+        "p95": 2.1321321954019368,
+        "max": 3.152963239699602
+      },
+      "success_orientation_deg": {
+        "n": 970,
+        "mean": 0.3237412250916737,
+        "p50": 0.3125720547409827,
+        "p95": 0.4946167425118314,
+        "max": 1.1145875146379984
+      },
+      "success_first_arrival_s": {
+        "n": 970,
+        "mean": 11.76536082474227,
+        "p50": 11.200000000000001,
+        "p95": 19.6,
+        "max": 32.4
+      },
+      "switches": {
+        "n": 1000,
+        "mean": 9.546,
+        "p50": 7.0,
+        "p95": 23.0,
+        "max": 74.0
+      },
+      "success_switches": {
+        "n": 970,
+        "mean": 9.096907216494845,
+        "p50": 7.0,
+        "p95": 21.0,
+        "max": 47.0
+      },
+      "failed_switches": {
+        "n": 30,
+        "mean": 24.066666666666666,
+        "p50": 7.5,
+        "p95": 72.55,
+        "max": 74.0
+      },
+      "residual_active": {
+        "n": 1000,
+        "mean": 0.10511480571164031,
+        "p50": 0.09,
+        "p95": 0.25,
+        "max": 0.75
+      },
+      "success_entry_crossed": 970,
+      "success_negative_envelope_count": 25,
+      "sampling_seconds": {
+        "n": 1000,
+        "mean": 0.06194704696955159,
+        "p50": 0.047343830578029156,
+        "p95": 0.15738368849270046,
+        "max": 0.33817123621702194
+      },
+      "sampling_attempts": {
+        "n": 1000,
+        "mean": 4.72,
+        "p50": 3.0,
+        "p95": 12.0,
+        "max": 28.0
+      },
+      "success_joint_speed_deg_s": {
+        "n": 970,
+        "mean": 13.298523120186482,
+        "p50": 13.58451670957464,
+        "p95": 18.02007980564027,
+        "max": 21.48809956284569
+      },
+      "success_joint_accel_deg_s2": {
+        "n": 970,
+        "mean": 57.279904767375555,
+        "p50": 58.31290225597665,
+        "p95": 70.05415111848488,
+        "max": 86.81853454003208
+      },
+      "success_tcp_speed_m_s": {
+        "n": 970,
+        "mean": 0.1207157198531726,
+        "p50": 0.11637159809470177,
+        "p95": 0.15714971050620077,
+        "max": 0.20205740630626678
+      },
+      "self_collision_count": 0,
+      "obstacle_collision_count": 27,
+      "environment_collision_count": 0,
+      "joint_limit_count": 0
+    },
+    {
+      "scene": "static",
+      "family": "top_box",
+      "episodes": 1000,
+      "success_count": 996,
+      "success_rate": 0.996,
+      "collision_count": 4,
+      "collision_rate": 0.004,
+      "noncollision_failure_count": 0,
+      "safe_final_count": 996,
+      "success_position_mm": {
+        "n": 996,
+        "mean": 1.5728675774822243,
+        "p50": 1.547233434394002,
+        "p95": 2.4631661362946033,
+        "max": 2.9093401972204447
+      },
+      "success_orientation_deg": {
+        "n": 996,
+        "mean": 0.35563023568826335,
+        "p50": 0.3689382842480055,
+        "p95": 0.5255437830447537,
+        "max": 0.5875804702852754
+      },
+      "success_first_arrival_s": {
+        "n": 996,
+        "mean": 9.364658634538154,
+        "p50": 8.4,
+        "p95": 15.3,
+        "max": 26.0
+      },
+      "switches": {
+        "n": 1000,
+        "mean": 6.746,
+        "p50": 5.0,
+        "p95": 17.0,
+        "max": 23.0
+      },
+      "success_switches": {
+        "n": 996,
+        "mean": 6.746987951807229,
+        "p50": 5.0,
+        "p95": 17.0,
+        "max": 23.0
+      },
+      "failed_switches": {
+        "n": 4,
+        "mean": 6.5,
+        "p50": 7.0,
+        "p95": 7.0,
+        "max": 7.0
+      },
+      "residual_active": {
+        "n": 1000,
+        "mean": 0.05772641025641026,
+        "p50": 0.05,
+        "p95": 0.16,
+        "max": 0.3333333333333333
+      },
+      "success_entry_crossed": 996,
+      "success_negative_envelope_count": 2,
+      "sampling_seconds": {
+        "n": 1000,
+        "mean": 0.10922597204521299,
+        "p50": 0.07590024778619409,
+        "p95": 0.3276386945974079,
+        "max": 0.7585984906181693
+      },
+      "sampling_attempts": {
+        "n": 1000,
+        "mean": 9.923,
+        "p50": 7.0,
+        "p95": 31.0,
+        "max": 70.0
+      },
+      "success_joint_speed_deg_s": {
+        "n": 996,
+        "mean": 11.807494671826039,
+        "p50": 11.468898057561749,
+        "p95": 17.062729499587924,
+        "max": 21.054155446759978
+      },
+      "success_joint_accel_deg_s2": {
+        "n": 996,
+        "mean": 45.48693871042578,
+        "p50": 41.200051120711876,
+        "p95": 66.00091195932423,
+        "max": 79.25157286425005
+      },
+      "success_tcp_speed_m_s": {
+        "n": 996,
+        "mean": 0.1335743586925498,
+        "p50": 0.13293886184692383,
+        "p95": 0.1604236476123333,
+        "max": 0.207685187458992
+      },
+      "self_collision_count": 0,
+      "obstacle_collision_count": 4,
+      "environment_collision_count": 0,
+      "joint_limit_count": 0
+    },
+    {
+      "scene": "static",
+      "family": "multi_shelf",
+      "episodes": 1000,
+      "success_count": 984,
+      "success_rate": 0.984,
+      "collision_count": 16,
+      "collision_rate": 0.016,
+      "noncollision_failure_count": 0,
+      "safe_final_count": 984,
+      "success_position_mm": {
+        "n": 984,
+        "mean": 1.2372788309650373,
+        "p50": 1.197428209707141,
+        "p95": 2.1297616767697027,
+        "max": 4.687878768891096
+      },
+      "success_orientation_deg": {
+        "n": 984,
+        "mean": 0.36260328127797153,
+        "p50": 0.359968284856435,
+        "p95": 0.5266393080350266,
+        "max": 1.498239987369555
+      },
+      "success_first_arrival_s": {
+        "n": 984,
+        "mean": 9.307723577235773,
+        "p50": 8.8,
+        "p95": 14.8,
+        "max": 26.8
+      },
+      "switches": {
+        "n": 1000,
+        "mean": 4.752,
+        "p50": 3.0,
+        "p95": 15.0,
+        "max": 31.0
+      },
+      "success_switches": {
+        "n": 984,
+        "mean": 4.811991869918699,
+        "p50": 3.0,
+        "p95": 15.0,
+        "max": 31.0
+      },
+      "failed_switches": {
+        "n": 16,
+        "mean": 1.0625,
+        "p50": 1.0,
+        "p95": 2.75,
+        "max": 8.0
+      },
+      "residual_active": {
+        "n": 1000,
+        "mean": 0.043728492063492067,
+        "p50": 0.03,
+        "p95": 0.13,
+        "max": 0.5555555555555556
+      },
+      "success_entry_crossed": 984,
+      "success_negative_envelope_count": 9,
+      "sampling_seconds": {
+        "n": 1000,
+        "mean": 0.026583386399783193,
+        "p50": 0.020207199500873685,
+        "p95": 0.059846580750308916,
+        "max": 0.13567196717485785
+      },
+      "sampling_attempts": {
+        "n": 1000,
+        "mean": 1.708,
+        "p50": 1.0,
+        "p95": 4.0,
+        "max": 9.0
+      },
+      "success_joint_speed_deg_s": {
+        "n": 984,
+        "mean": 12.951075803498771,
+        "p50": 12.778244040792721,
+        "p95": 19.544464561869525,
+        "max": 23.10629944326865
+      },
+      "success_joint_accel_deg_s2": {
+        "n": 984,
+        "mean": 54.35192107173658,
+        "p50": 54.08925841476063,
+        "p95": 71.77172683623695,
+        "max": 95.66912781748044
+      },
+      "success_tcp_speed_m_s": {
+        "n": 984,
+        "mean": 0.13641014578562927,
+        "p50": 0.13277314603328705,
+        "p95": 0.19378472939133642,
+        "max": 0.24491727352142334
+      },
+      "self_collision_count": 0,
+      "obstacle_collision_count": 16,
+      "environment_collision_count": 0,
+      "joint_limit_count": 0
+    },
+    {
+      "scene": "hybrid",
+      "family": "side_entry",
+      "episodes": 1000,
+      "success_count": 688,
+      "success_rate": 0.688,
+      "collision_count": 308,
+      "collision_rate": 0.308,
+      "noncollision_failure_count": 4,
+      "safe_final_count": 690,
+      "success_position_mm": {
+        "n": 688,
+        "mean": 1.3045029963059067,
+        "p50": 1.2291762977838516,
+        "p95": 2.489972673356533,
+        "max": 4.121523816138506
+      },
+      "success_orientation_deg": {
+        "n": 688,
+        "mean": 0.2133908522522596,
+        "p50": 0.2040623935318306,
+        "p95": 0.37374628118840203,
+        "max": 0.6581281068401619
+      },
+      "success_first_arrival_s": {
+        "n": 688,
+        "mean": 20.069186046511632,
+        "p50": 18.8,
+        "p95": 31.459999999999994,
+        "max": 37.2
+      },
+      "switches": {
+        "n": 1000,
+        "mean": 9.893,
+        "p50": 7.0,
+        "p95": 25.0,
+        "max": 75.0
+      },
+      "success_switches": {
+        "n": 688,
+        "mean": 12.578488372093023,
+        "p50": 11.0,
+        "p95": 27.0,
+        "max": 45.0
+      },
+      "failed_switches": {
+        "n": 312,
+        "mean": 3.9711538461538463,
+        "p50": 2.0,
+        "p95": 13.0,
+        "max": 75.0
+      },
+      "residual_active": {
+        "n": 1000,
+        "mean": 0.42761185517181116,
+        "p50": 0.28,
+        "p95": 1.0,
+        "max": 1.0
+      },
+      "success_entry_crossed": 0,
+      "success_negative_envelope_count": 51,
+      "sampling_seconds": {
+        "n": 1000,
+        "mean": 2.027025412497576,
+        "p50": 1.541052628774196,
+        "p95": 5.23085286905989,
+        "max": 12.804212253540754
+      },
+      "sampling_attempts": {
+        "n": 1000,
+        "mean": 3.871,
+        "p50": 2.0,
+        "p95": 11.0,
+        "max": 127.0
+      },
+      "success_joint_speed_deg_s": {
+        "n": 688,
+        "mean": 19.938023346392303,
+        "p50": 20.305388275034513,
+        "p95": 24.441652225538093,
+        "max": 26.35226659159446
+      },
+      "success_joint_accel_deg_s2": {
+        "n": 688,
+        "mean": 76.31165640374725,
+        "p50": 74.55226611149789,
+        "p95": 107.94822077995498,
+        "max": 133.40752807625586
+      },
+      "success_tcp_speed_m_s": {
+        "n": 688,
+        "mean": 0.14190139374587424,
+        "p50": 0.14228136092424393,
+        "p95": 0.18119810819625853,
+        "max": 0.2200203239917755
+      },
+      "self_collision_count": 56,
+      "obstacle_collision_count": 252,
+      "environment_collision_count": 0,
+      "joint_limit_count": 0,
+      "noncollision_failure_examples": [
+        {
+          "seed": 41320,
+          "position_mm": 2.9921461828052998,
+          "orientation_rad": 0.015089085325598717,
+          "hold": 2,
+          "first_pose5_step": 99,
+          "switches": 7
+        },
+        {
+          "seed": 41459,
+          "position_mm": 2.7911034412682056,
+          "orientation_rad": 0.011647369712591171,
+          "hold": 2,
+          "first_pose5_step": 99,
+          "switches": 7
+        },
+        {
+          "seed": 41569,
+          "position_mm": 471.23250365257263,
+          "orientation_rad": 0.332083135843277,
+          "hold": 0,
+          "first_pose5_step": 0,
+          "switches": 75
+        },
+        {
+          "seed": 41804,
+          "position_mm": 166.50187969207764,
+          "orientation_rad": 0.14749972522258759,
+          "hold": 0,
+          "first_pose5_step": 0,
+          "switches": 27
+        }
+      ]
+    },
+    {
+      "scene": "hybrid",
+      "family": "between_objects",
+      "episodes": 1000,
+      "success_count": 841,
+      "success_rate": 0.841,
+      "collision_count": 154,
+      "collision_rate": 0.154,
+      "noncollision_failure_count": 5,
+      "safe_final_count": 846,
+      "success_position_mm": {
+        "n": 841,
+        "mean": 1.4838514256202637,
+        "p50": 1.4022967079654336,
+        "p95": 2.6873343158513308,
+        "max": 3.9260457269847393
+      },
+      "success_orientation_deg": {
+        "n": 841,
+        "mean": 0.2709364051396751,
+        "p50": 0.24363047313640118,
+        "p95": 0.5077037024586506,
+        "max": 0.6802334804803792
+      },
+      "success_first_arrival_s": {
+        "n": 841,
+        "mean": 15.83781212841855,
+        "p50": 13.600000000000001,
+        "p95": 29.200000000000003,
+        "max": 38.400000000000006
+      },
+      "switches": {
+        "n": 1000,
+        "mean": 8.359,
+        "p50": 7.0,
+        "p95": 25.0,
+        "max": 47.0
+      },
+      "success_switches": {
+        "n": 841,
+        "mean": 8.921521997621879,
+        "p50": 7.0,
+        "p95": 25.0,
+        "max": 39.0
+      },
+      "failed_switches": {
+        "n": 159,
+        "mean": 5.383647798742138,
+        "p50": 4.0,
+        "p95": 14.099999999999994,
+        "max": 47.0
+      },
+      "residual_active": {
+        "n": 1000,
+        "mean": 0.2591711520113906,
+        "p50": 0.14,
+        "p95": 0.8929511278195489,
+        "max": 1.0
+      },
+      "success_entry_crossed": 0,
+      "success_negative_envelope_count": 24,
+      "sampling_seconds": {
+        "n": 1000,
+        "mean": 2.814724211359862,
+        "p50": 1.766601094044745,
+        "p95": 8.257252063439227,
+        "max": 37.97369991987944
+      },
+      "sampling_attempts": {
+        "n": 1000,
+        "mean": 6.414,
+        "p50": 4.0,
+        "p95": 22.0,
+        "max": 106.0
+      },
+      "success_joint_speed_deg_s": {
+        "n": 841,
+        "mean": 17.0361284710461,
+        "p50": 17.2856993174957,
+        "p95": 23.967237957959586,
+        "max": 25.887181935535367
+      },
+      "success_joint_accel_deg_s2": {
+        "n": 841,
+        "mean": 64.98987522162089,
+        "p50": 64.104894134411,
+        "p95": 95.59443969890636,
+        "max": 127.35318009406485
+      },
+      "success_tcp_speed_m_s": {
+        "n": 841,
+        "mean": 0.13261487226884516,
+        "p50": 0.1275518536567688,
+        "p95": 0.17503298819065094,
+        "max": 0.23116131126880646
+      },
+      "self_collision_count": 22,
+      "obstacle_collision_count": 132,
+      "environment_collision_count": 0,
+      "joint_limit_count": 0,
+      "noncollision_failure_examples": [
+        {
+          "seed": 41045,
+          "position_mm": 4.405762534588575,
+          "orientation_rad": 0.012948345392942429,
+          "hold": 1,
+          "first_pose5_step": 93,
+          "switches": 47
+        },
+        {
+          "seed": 41253,
+          "position_mm": 0.8763412479311228,
+          "orientation_rad": 0.009998377412557602,
+          "hold": 3,
+          "first_pose5_step": 91,
+          "switches": 41
+        },
+        {
+          "seed": 41320,
+          "position_mm": 4.215244669467211,
+          "orientation_rad": 0.00540947774425149,
+          "hold": 1,
+          "first_pose5_step": 97,
+          "switches": 9
+        },
+        {
+          "seed": 41508,
+          "position_mm": 2.246788004413247,
+          "orientation_rad": 0.007199822925031185,
+          "hold": 1,
+          "first_pose5_step": 100,
+          "switches": 19
+        },
+        {
+          "seed": 41745,
+          "position_mm": 3.662931965664029,
+          "orientation_rad": 0.00716668926179409,
+          "hold": 4,
+          "first_pose5_step": 97,
+          "switches": 13
+        }
+      ]
+    },
+    {
+      "scene": "hybrid",
+      "family": "staggered",
+      "episodes": 1000,
+      "success_count": 680,
+      "success_rate": 0.68,
+      "collision_count": 306,
+      "collision_rate": 0.306,
+      "noncollision_failure_count": 14,
+      "safe_final_count": 686,
+      "success_position_mm": {
+        "n": 680,
+        "mean": 1.3477311483310426,
+        "p50": 1.261015480849892,
+        "p95": 2.554359275382009,
+        "max": 4.022316075861454
+      },
+      "success_orientation_deg": {
+        "n": 680,
+        "mean": 0.22289400254804864,
+        "p50": 0.2144442610599301,
+        "p95": 0.3922090042204818,
+        "max": 0.678812160802782
+      },
+      "success_first_arrival_s": {
+        "n": 680,
+        "mean": 21.074705882352944,
+        "p50": 19.6,
+        "p95": 32.800000000000004,
+        "max": 38.400000000000006
+      },
+      "switches": {
+        "n": 1000,
+        "mean": 10.705,
+        "p50": 9.0,
+        "p95": 25.09999999999991,
+        "max": 75.0
+      },
+      "success_switches": {
+        "n": 680,
+        "mean": 13.555882352941177,
+        "p50": 13.0,
+        "p95": 27.0,
+        "max": 45.0
+      },
+      "failed_switches": {
+        "n": 320,
+        "mean": 4.646875,
+        "p50": 2.0,
+        "p95": 15.050000000000011,
+        "max": 75.0
+      },
+      "residual_active": {
+        "n": 1000,
+        "mean": 0.43826931204371483,
+        "p50": 0.31,
+        "p95": 0.9615384615384616,
+        "max": 1.0
+      },
+      "success_entry_crossed": 0,
+      "success_negative_envelope_count": 49,
+      "sampling_seconds": {
+        "n": 1000,
+        "mean": 2.3103614371665753,
+        "p50": 1.6671412545256317,
+        "p95": 6.402843420836142,
+        "max": 21.412176162470132
+      },
+      "sampling_attempts": {
+        "n": 1000,
+        "mean": 4.856,
+        "p50": 2.0,
+        "p95": 16.0,
+        "max": 184.0
+      },
+      "success_joint_speed_deg_s": {
+        "n": 680,
+        "mean": 19.719838162601842,
+        "p50": 19.948204386162345,
+        "p95": 24.567977428011122,
+        "max": 26.35226659159446
+      },
+      "success_joint_accel_deg_s2": {
+        "n": 680,
+        "mean": 77.24924699723546,
+        "p50": 76.34391010815685,
+        "p95": 107.73406873626571,
+        "max": 133.40752807625586
+      },
+      "success_tcp_speed_m_s": {
+        "n": 680,
+        "mean": 0.14068216792143443,
+        "p50": 0.14123798161745071,
+        "p95": 0.18051437586545943,
+        "max": 0.20294518768787384
+      },
+      "self_collision_count": 65,
+      "obstacle_collision_count": 241,
+      "environment_collision_count": 0,
+      "joint_limit_count": 0,
+      "noncollision_failure_examples": [
+        {
+          "seed": 41172,
+          "position_mm": 5.381622351706028,
+          "orientation_rad": 0.007562550250440836,
+          "hold": 0,
+          "first_pose5_step": 93,
+          "switches": 5
+        },
+        {
+          "seed": 41214,
+          "position_mm": 0.7748903590254486,
+          "orientation_rad": 0.008531120605766773,
+          "hold": 3,
+          "first_pose5_step": 94,
+          "switches": 11
+        },
+        {
+          "seed": 41244,
+          "position_mm": 3.772053401917219,
+          "orientation_rad": 0.006870380137115717,
+          "hold": 1,
+          "first_pose5_step": 88,
+          "switches": 21
+        },
+        {
+          "seed": 41248,
+          "position_mm": 4.511436447501183,
+          "orientation_rad": 0.006858740467578173,
+          "hold": 1,
+          "first_pose5_step": 93,
+          "switches": 23
+        },
+        {
+          "seed": 41286,
+          "position_mm": 167.5303727388382,
+          "orientation_rad": 0.17393344640731812,
+          "hold": 0,
+          "first_pose5_step": 0,
+          "switches": 33
+        },
+        {
+          "seed": 41289,
+          "position_mm": 16.725853085517883,
+          "orientation_rad": 0.01538592204451561,
+          "hold": 0,
+          "first_pose5_step": 0,
+          "switches": 17
+        },
+        {
+          "seed": 41320,
+          "position_mm": 3.6987815983593464,
+          "orientation_rad": 0.010132190771400928,
+          "hold": 1,
+          "first_pose5_step": 96,
+          "switches": 13
+        },
+        {
+          "seed": 41351,
+          "position_mm": 3.5650846548378468,
+          "orientation_rad": 0.008739818818867207,
+          "hold": 1,
+          "first_pose5_step": 96,
+          "switches": 17
+        }
+      ]
+    },
+    {
+      "scene": "hybrid",
+      "family": "frame",
+      "episodes": 1000,
+      "success_count": 895,
+      "success_rate": 0.895,
+      "collision_count": 105,
+      "collision_rate": 0.105,
+      "noncollision_failure_count": 0,
+      "safe_final_count": 895,
+      "success_position_mm": {
+        "n": 895,
+        "mean": 1.2798846033648925,
+        "p50": 1.2129883980378509,
+        "p95": 2.24873072002083,
+        "max": 3.4310941118746996
+      },
+      "success_orientation_deg": {
+        "n": 895,
+        "mean": 0.3070846164763131,
+        "p50": 0.2874343172331177,
+        "p95": 0.5075287535663628,
+        "max": 0.981913437888028
+      },
+      "success_first_arrival_s": {
+        "n": 895,
+        "mean": 16.282011173184358,
+        "p50": 15.600000000000001,
+        "p95": 24.400000000000002,
+        "max": 32.800000000000004
+      },
+      "switches": {
+        "n": 1000,
+        "mean": 9.127,
+        "p50": 9.0,
+        "p95": 17.09999999999991,
+        "max": 45.0
+      },
+      "success_switches": {
+        "n": 895,
+        "mean": 9.870391061452514,
+        "p50": 9.0,
+        "p95": 19.0,
+        "max": 45.0
+      },
+      "failed_switches": {
+        "n": 105,
+        "mean": 2.7904761904761903,
+        "p50": 0.0,
+        "p95": 12.799999999999997,
+        "max": 38.0
+      },
+      "residual_active": {
+        "n": 1000,
+        "mean": 0.22048708093478891,
+        "p50": 0.14,
+        "p95": 1.0,
+        "max": 1.0
+      },
+      "success_entry_crossed": 154,
+      "success_negative_envelope_count": 156,
+      "sampling_seconds": {
+        "n": 1000,
+        "mean": 6.1846920992103405,
+        "p50": 4.477408502949402,
+        "p95": 17.044289511698288,
+        "max": 38.91235476406291
+      },
+      "sampling_attempts": {
+        "n": 1000,
+        "mean": 7.327,
+        "p50": 5.0,
+        "p95": 21.0,
+        "max": 57.0
+      },
+      "success_joint_speed_deg_s": {
+        "n": 895,
+        "mean": 18.43318309381606,
+        "p50": 19.671218017203522,
+        "p95": 24.00055066884376,
+        "max": 25.394120824635902
+      },
+      "success_joint_accel_deg_s2": {
+        "n": 895,
+        "mean": 79.92731600870715,
+        "p50": 78.08729881832967,
+        "p95": 112.95298298390024,
+        "max": 832.4909817035092
+      },
+      "success_tcp_speed_m_s": {
+        "n": 895,
+        "mean": 0.1440935545460472,
+        "p50": 0.14518140256404877,
+        "p95": 0.17898205071687698,
+        "max": 0.2095722258090973
+      },
+      "self_collision_count": 6,
+      "obstacle_collision_count": 99,
+      "environment_collision_count": 0,
+      "joint_limit_count": 0,
+      "noncollision_failure_examples": []
+    },
+    {
+      "scene": "hybrid",
+      "family": "front_shelf",
+      "episodes": 1000,
+      "success_count": 937,
+      "success_rate": 0.937,
+      "collision_count": 63,
+      "collision_rate": 0.063,
+      "noncollision_failure_count": 0,
+      "safe_final_count": 937,
+      "success_position_mm": {
+        "n": 937,
+        "mean": 1.3646094269256368,
+        "p50": 1.3639836106449366,
+        "p95": 2.1798754576593637,
+        "max": 2.8755348175764084
+      },
+      "success_orientation_deg": {
+        "n": 937,
+        "mean": 0.3183714190758682,
+        "p50": 0.29909569130215086,
+        "p95": 0.4726741381492292,
+        "max": 0.6582730349166132
+      },
+      "success_first_arrival_s": {
+        "n": 937,
+        "mean": 14.148559231590182,
+        "p50": 14.0,
+        "p95": 18.400000000000002,
+        "max": 32.4
+      },
+      "switches": {
+        "n": 1000,
+        "mean": 10.048,
+        "p50": 9.0,
+        "p95": 21.0,
+        "max": 62.0
+      },
+      "success_switches": {
+        "n": 937,
+        "mean": 10.165421558164354,
+        "p50": 9.0,
+        "p95": 21.0,
+        "max": 39.0
+      },
+      "failed_switches": {
+        "n": 63,
+        "mean": 8.301587301587302,
+        "p50": 8.0,
+        "p95": 17.0,
+        "max": 62.0
+      },
+      "residual_active": {
+        "n": 1000,
+        "mean": 0.17957919030869351,
+        "p50": 0.13,
+        "p95": 0.6167582417582406,
+        "max": 1.0
+      },
+      "success_entry_crossed": 937,
+      "success_negative_envelope_count": 45,
+      "sampling_seconds": {
+        "n": 1000,
+        "mean": 6.094804614098277,
+        "p50": 4.3400833734776825,
+        "p95": 17.726815580856055,
+        "max": 37.728959436994046
+      },
+      "sampling_attempts": {
+        "n": 1000,
+        "mean": 21.691,
+        "p50": 16.0,
+        "p95": 64.0,
+        "max": 160.0
+      },
+      "success_joint_speed_deg_s": {
+        "n": 937,
+        "mean": 15.265648180313587,
+        "p50": 16.12763562107816,
+        "p95": 20.63079436728374,
+        "max": 23.564012617666005
+      },
+      "success_joint_accel_deg_s2": {
+        "n": 937,
+        "mean": 62.71334405878314,
+        "p50": 60.05027186194341,
+        "p95": 88.36348234915394,
+        "max": 122.04196736574181
+      },
+      "success_tcp_speed_m_s": {
+        "n": 937,
+        "mean": 0.12953647583913905,
+        "p50": 0.12986443936824799,
+        "p95": 0.1572670817375183,
+        "max": 0.18238569796085358
+      },
+      "self_collision_count": 0,
+      "obstacle_collision_count": 62,
+      "environment_collision_count": 1,
+      "joint_limit_count": 0,
+      "noncollision_failure_examples": []
+    },
+    {
+      "scene": "hybrid",
+      "family": "top_box",
+      "episodes": 1000,
+      "success_count": 766,
+      "success_rate": 0.766,
+      "collision_count": 187,
+      "collision_rate": 0.187,
+      "noncollision_failure_count": 47,
+      "safe_final_count": 783,
+      "success_position_mm": {
+        "n": 766,
+        "mean": 1.736090867020258,
+        "p50": 1.6818908043205738,
+        "p95": 2.587293041869998,
+        "max": 4.423215053975582
+      },
+      "success_orientation_deg": {
+        "n": 766,
+        "mean": 0.31072721249922786,
+        "p50": 0.2583513584069902,
+        "p95": 0.5357006745469592,
+        "max": 0.6074217962981922
+      },
+      "success_first_arrival_s": {
+        "n": 766,
+        "mean": 16.63968668407311,
+        "p50": 14.8,
+        "p95": 33.6,
+        "max": 37.2
+      },
+      "switches": {
+        "n": 1000,
+        "mean": 10.006,
+        "p50": 9.0,
+        "p95": 35.0,
+        "max": 45.0
+      },
+      "success_switches": {
+        "n": 766,
+        "mean": 10.95822454308094,
+        "p50": 9.0,
+        "p95": 35.0,
+        "max": 43.0
+      },
+      "failed_switches": {
+        "n": 234,
+        "mean": 6.888888888888889,
+        "p50": 2.0,
+        "p95": 33.0,
+        "max": 45.0
+      },
+      "residual_active": {
+        "n": 1000,
+        "mean": 0.3596120927192444,
+        "p50": 0.18,
+        "p95": 1.0,
+        "max": 1.0
+      },
+      "success_entry_crossed": 766,
+      "success_negative_envelope_count": 3,
+      "sampling_seconds": {
+        "n": 1000,
+        "mean": 12.207554300980643,
+        "p50": 8.6851908324752,
+        "p95": 34.393372890702445,
+        "max": 140.9820921770297
+      },
+      "sampling_attempts": {
+        "n": 1000,
+        "mean": 139.61,
+        "p50": 97.5,
+        "p95": 410.8499999999992,
+        "max": 973.0
+      },
+      "success_joint_speed_deg_s": {
+        "n": 766,
+        "mean": 16.17438292373138,
+        "p50": 16.936365023527166,
+        "p95": 21.12661308168323,
+        "max": 24.881865174621407
+      },
+      "success_joint_accel_deg_s2": {
+        "n": 766,
+        "mean": 58.441417975814375,
+        "p50": 55.586504182719125,
+        "p95": 90.7519551056778,
+        "max": 113.36242550388583
+      },
+      "success_tcp_speed_m_s": {
+        "n": 766,
+        "mean": 0.12497724512927526,
+        "p50": 0.12181776389479637,
+        "p95": 0.15212159976363182,
+        "max": 0.1859825700521469
+      },
+      "self_collision_count": 22,
+      "obstacle_collision_count": 165,
+      "environment_collision_count": 0,
+      "joint_limit_count": 0,
+      "noncollision_failure_examples": [
+        {
+          "seed": 41001,
+          "position_mm": 446.72858715057373,
+          "orientation_rad": 0.23861776292324066,
+          "hold": 0,
+          "first_pose5_step": 0,
+          "switches": 14
+        },
+        {
+          "seed": 41004,
+          "position_mm": 454.0865421295166,
+          "orientation_rad": 0.2534937560558319,
+          "hold": 0,
+          "first_pose5_step": 0,
+          "switches": 16
+        },
+        {
+          "seed": 41011,
+          "position_mm": 3.112188307568431,
+          "orientation_rad": 0.005254681222140789,
+          "hold": 1,
+          "first_pose5_step": 96,
+          "switches": 29
+        },
+        {
+          "seed": 41031,
+          "position_mm": 0.48145142500288785,
+          "orientation_rad": 0.01096081081777811,
+          "hold": 2,
+          "first_pose5_step": 95,
+          "switches": 43
+        },
+        {
+          "seed": 41041,
+          "position_mm": 5.2705747075378895,
+          "orientation_rad": 0.01803642511367798,
+          "hold": 0,
+          "first_pose5_step": 95,
+          "switches": 39
+        },
+        {
+          "seed": 41061,
+          "position_mm": 444.550484418869,
+          "orientation_rad": 0.2538360357284546,
+          "hold": 0,
+          "first_pose5_step": 0,
+          "switches": 16
+        },
+        {
+          "seed": 41102,
+          "position_mm": 19.989240914583206,
+          "orientation_rad": 0.05052286759018898,
+          "hold": 0,
+          "first_pose5_step": 0,
+          "switches": 31
+        },
+        {
+          "seed": 41163,
+          "position_mm": 449.49764013290405,
+          "orientation_rad": 0.23704715073108673,
+          "hold": 0,
+          "first_pose5_step": 0,
+          "switches": 16
+        }
+      ]
+    },
+    {
+      "scene": "hybrid",
+      "family": "multi_shelf",
+      "episodes": 1000,
+      "success_count": 951,
+      "success_rate": 0.951,
+      "collision_count": 49,
+      "collision_rate": 0.049,
+      "noncollision_failure_count": 0,
+      "safe_final_count": 951,
+      "success_position_mm": {
+        "n": 951,
+        "mean": 1.2607237198155032,
+        "p50": 1.2367249000817537,
+        "p95": 2.1249601850286126,
+        "max": 2.729544648900628
+      },
+      "success_orientation_deg": {
+        "n": 951,
+        "mean": 0.36201461734231843,
+        "p50": 0.357451520229844,
+        "p95": 0.5058093921810298,
+        "max": 0.5764650311021672
+      },
+      "success_first_arrival_s": {
+        "n": 951,
+        "mean": 12.675920084121978,
+        "p50": 12.4,
+        "p95": 17.6,
+        "max": 28.400000000000002
+      },
+      "switches": {
+        "n": 1000,
+        "mean": 9.195,
+        "p50": 9.0,
+        "p95": 15.0,
+        "max": 35.0
+      },
+      "success_switches": {
+        "n": 951,
+        "mean": 9.479495268138802,
+        "p50": 9.0,
+        "p95": 15.0,
+        "max": 35.0
+      },
+      "failed_switches": {
+        "n": 49,
+        "mean": 3.673469387755102,
+        "p50": 2.0,
+        "p95": 11.599999999999994,
+        "max": 21.0
+      },
+      "residual_active": {
+        "n": 1000,
+        "mean": 0.14834212445268274,
+        "p50": 0.11,
+        "p95": 0.335166666666665,
+        "max": 1.0
+      },
+      "success_entry_crossed": 951,
+      "success_negative_envelope_count": 19,
+      "sampling_seconds": {
+        "n": 1000,
+        "mean": 8.054360427865292,
+        "p50": 5.1687076492235065,
+        "p95": 25.764345054561225,
+        "max": 78.1589037659578
+      },
+      "sampling_attempts": {
+        "n": 1000,
+        "mean": 15.931,
+        "p50": 10.0,
+        "p95": 50.049999999999955,
+        "max": 128.0
+      },
+      "success_joint_speed_deg_s": {
+        "n": 951,
+        "mean": 14.36526507544426,
+        "p50": 14.395586732474845,
+        "p95": 20.231998746176373,
+        "max": 25.313949771705584
+      },
+      "success_joint_accel_deg_s2": {
+        "n": 951,
+        "mean": 55.467412029883974,
+        "p50": 55.34164190097417,
+        "p95": 77.12133504609238,
+        "max": 100.02223362554584
+      },
+      "success_tcp_speed_m_s": {
+        "n": 951,
+        "mean": 0.14051306761652388,
+        "p50": 0.14155465364456177,
+        "p95": 0.1720496192574501,
+        "max": 0.19094060361385345
+      },
+      "self_collision_count": 0,
+      "obstacle_collision_count": 49,
+      "environment_collision_count": 0,
+      "joint_limit_count": 0,
+      "noncollision_failure_examples": []
+    }
+  ],
+  "sources": {
+    "training_directory": "outputs/ppo/s2_target_linear_fused_fast_pipeline_20261208_144233",
+    "evaluation_directory": "outputs/evaluations/s2_target_linear_all_20261209_130252"
+  },
+  "model_files": {
+    "motion_policy": "motion_policy.pt",
+    "gate": "rl_gate.pt"
+  },
+  "interpretation": [
+    "Use rl_gate_task_success; the generic success flag is not the full-horizon task metric.",
+    "Static/hybrid share seeds but do not constitute paired geometry.",
+    "Framework success permits bypass; opening crossings are listed separately.",
+    "Swept prediction-envelope intersections are not equivalent to actual physical collisions."
+  ],
+  "motion_outlier": {
+    "family": "hybrid_frame",
+    "seed": 41711,
+    "task_success": true,
+    "acceleration_peak_deg_s2": 832.4909817035092,
+    "speed_peak_deg_s": 24.890855411116437,
+    "physical_swept_min_mm": 0.0328739988617599,
+    "note": "Observed record only; cause not determined by this summary analysis."
+  },
+  "top_box_noncollision_failures": {
+    "count": 47,
+    "final_pose_qualified_but_hold_short": 17,
+    "final_position_above_100mm": 22,
+    "never_reached_pose": 28
+  }
+}

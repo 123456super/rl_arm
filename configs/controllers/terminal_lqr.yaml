@@ -1,0 +1,18 @@
+# Deployment refinement only. Pass --terminal-lqr-config to evaluation/replay.
+# Existing Base/Residual/gate weights and training distributions are unchanged.
+enter_position_m: 0.010
+exit_position_m: 0.020
+enter_orientation_rad: 0.05
+exit_orientation_rad: 0.10
+enter_joint_speed_rad_s: 0.08726646259971647  # 5 deg/s
+exit_joint_speed_rad_s: 0.17453292519943295  # 10 deg/s
+enter_clearance_m: 0.015
+exit_clearance_m: 0.005
+self_clearance_m: 0.005
+max_joint_increment_rad: 0.017453292519943295  # 1 deg per policy decision
+max_ik_displacement_rad: 0.15
+precision_position_m: 0.001
+precision_orientation_rad: 0.003490658503988659  # 0.2 deg
+precision_hold_steps: 5
+preview_steps: 2
+servo_position_tolerance_rad: 0.0000001

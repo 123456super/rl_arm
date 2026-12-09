@@ -32,6 +32,13 @@ def _blend_weights(dt: float, duration: float, updates: int) -> np.ndarray:
     return weights
 
 
+@lru_cache(maxsize=512)
+def _blend_tick(elapsed: float, dt: float, duration: float) -> tuple[float, float]:
+    """The same scalar clock/polynomial shared across repeated servo periods."""
+    elapsed = min(elapsed + dt, duration)
+    return elapsed, BoundedJointMotionController._quintic_smoothstep(elapsed / duration)
+
+
 class BoundedJointMotionController:
     """Convert a joint-position goal into a conservative velocity command.
 
@@ -160,7 +167,11 @@ class BoundedJointMotionController:
 
     @staticmethod
     def _quintic_smoothstep(s: float) -> float:
-        s = float(np.clip(s, 0.0, 1.0))
+        s = float(s)
+        if s < 0.0:
+            s = 0.0
+        elif s > 1.0:
+            s = 1.0
         return 6.0 * s**5 - 15.0 * s**4 + 10.0 * s**3
 
     def command(
@@ -181,11 +192,8 @@ class BoundedJointMotionController:
                 raise RuntimeError(
                     "begin_policy_step must be called before the smoothed servo loop"
                 )
-            self.blend_elapsed_s = min(
-                self.blend_elapsed_s + dt, self.quintic_blend_duration_s
-            )
-            alpha = self._quintic_smoothstep(
-                self.blend_elapsed_s / self.quintic_blend_duration_s
+            self.blend_elapsed_s, alpha = _blend_tick(
+                self.blend_elapsed_s, dt, self.quintic_blend_duration_s
             )
             blended = self.blend_start_velocity + alpha * (
                 self.blend_target_velocity - self.blend_start_velocity

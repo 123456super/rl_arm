@@ -1,0 +1,431 @@
+                                                                                                                                        2021 60th IEEE Conference on Decision and Control (CDC)
+                                                                                                                                        December 13-15, 2021. Austin, Texas
+
+
+
+
+                                                                                                                                         Reinforcement Learning Policies With Local LQR
+                                                                                                                                         Guarantees For Nonlinear Discrete-Time Systems
+2021 60th IEEE Conference on Decision and Control (CDC) | 978-1-6654-3659-5/21/$31.00 ©2021 IEEE | DOI: 10.1109/CDC45484.2021.9683721
+
+
+
+
+                                                                                                                                        Samuele Zobolia,b , Vincent Andrieua , Daniele Astolfia , Giacomo Casadeic , Jilles S. Dibangoyeb , Madiha Nadria
+
+
+
+                                                                                                                                           Abstract—Optimal control of nonlinear systems is a diffi-                  are given. In [6], the authors claim near-constraint satisfaction
+                                                                                                                                        cult problem which has been addressed by both the Control                     via policy gradient methods by projecting either the policy
+                                                                                                                                        Theory (CT) and Reinforcement Learning (RL) communities.                      parameters or the action onto a feasible set described by a
+                                                                                                                                        Frequently, the former relies on the linearization of the system
+                                                                                                                                        thus obtaining only local guarantees. The latter relies on data to            Lyapunov constraint. Last, [8] uses a Lyapunov function as
+                                                                                                                                        build model-free controllers, focused solely on performances. In              critic for guaranteeing stability in the mean cost of the learnt
+                                                                                                                                        this paper we propose a methodology to combine the advantages                 policy.
+                                                                                                                                        of both approaches, casting the formulation of an optimal local                  In this paper we propose a methodology to integrate basic
+                                                                                                                                        Linear Quadratic Regulator (LQR) into a Deep RL problem.                      model knowledge in standard model-free RL algorithms. By
+                                                                                                                                        Our solution builds on the linear framework to derive a learnt
+                                                                                                                                        nonlinear controller showing local stability properties and global            enforcing a predefined structure to the control policy we
+                                                                                                                                        performances.                                                                 provide theoretical guarantees concerning the local stability
+                                                                                                                                                                                                                      of the system via Lyapunov indirect theorem. We focus on the
+                                                                                                                                                                 I. I NTRODUCTION                                     optimal control of nonlinear systems under Linear Quadratic
+                                                                                                                                           In recent years Deep Reinforcement Learning (RL) re-                       cost functions. The approach enhances the capabilities of the
+                                                                                                                                        ceived considerable attention due to its ability to au-                       linear controller by learning to operate outside its domain of
+                                                                                                                                        tonomously learn how to solve complex high-dimensional                        attraction while maintaining its local properties.
+                                                                                                                                        control tasks, see, e.g., [20], [14], [19]. However, most of                                         II. P RELIMINARIES
+                                                                                                                                        state-of-the-art algorithms focus on control performances and                 A. Dynamic programming concepts
+                                                                                                                                        very few of them study the stability properties in a Lyapunov
+                                                                                                                                        sense [9]. This led to a limited use of these methods in real-                   Deterministic dynamic programming deals with discrete-
+                                                                                                                                        world applications. Safety requirements or strong uncertain-                  time dynamical systems generating a sequence of states
+                                                                                                                                        ties that cannot be learnt during the training phase eventually               (xt )t∈N , x ∈ Rn under the influence of control inputs
+                                                                                                                                        reduced their reliability outside of lab environment, due to                  (ut )t∈N , u ∈ Rm . The objective is to find a sequence of
+                                                                                                                                        the unpredictable nature of the learnt controllers.                           control inputs, often denoted as control policy u = (ut )t∈N ,
+                                                                                                                                           On the flip side, Control Theory (CT) has a long history of                which leads to the minimum of a γ-discounted function (also
+                                                                                                                                        solutions guaranteeing both performances and stability in the                 known as state-value P∞   function under u), Ju : Rn → R,
+                                                                                                                                        linear framework (see, e.g., [10]). Unfortunately, it is hard
+                                                                                                                                                                                                                                   u
+                                                                                                                                                                                                                      defined as J (x) = t=0 γ t r(xt , ut ), where γ ∈ (0, 1). See,
+                                                                                                                                        to extend the theory to unstructured nonlinear systems. A                     e.g., [4]. Hence, the state-value function under an optimal
+                                                                                                                                        common approach is to design a controller for the linearized                  policy is the optimal state-value function J? , i.e. the one
+                                                                                                                                        model around an equilibrium point. However, this technique                    that provides the minimum cost for each state. In the RL
+                                                                                                                                        restricts the stability and performance guarantees to a neigh-                framework, the action-value function, Qu : Rn × Rm →
+                                                                                                                                        bourhood of the equilibrium point, denoted as domain of                       R, Qu (xt , ut ) = r(xt , ut )+γJu (xt+1 ), turns out to be more
+                                                                                                                                        attraction.                                                                   practical when dealing with unknown dynamics.
+                                                                                                                                           The last decades saw increasing interest in linking the                    B. Infinite horizon LQR
+                                                                                                                                        fields of CT and RL (see, e.g. [15], [18], [12]), and the                        Consider a deterministic discrete-time linear system
+                                                                                                                                        inclusion of Lyapunov theory in learning algorithms received
+                                                                                                                                        increasing attention. A notable model-based solution was pro-                            x(t + 1) = Ax(t) + Bu(t),               t ∈ N,
+                                                                                                                                        posed in [2], following the work in [1]. However the authors                  with state x ∈ R and control input u ∈ Rm . For the sake
+                                                                                                                                                                                                                                         n
+                                                                                                                                        assume a suitable initial safe policy and Lyapunov function                   of convenience, we denote xt := x(t) the state x at discrete-
+                                                                                                                                          a Université Claude Bernard Lyon 1, CNRS, LAGEPP UMR 5007, 43              time t. The same notation will adopted for all variables and
+                                                                                                                                        boulevard du 11 novembre 1918, F-69100, Villeurbanne, France.                 inputs, obtaining the compact notation
+                                                                                                                                          b INRIA Chroma team, CITI Lab. INSA Lyon, Villeubanne, France.
+                                                                                                                                          c Laboratoire Ampere Dpt. EEA of the École Centrale de Lyon, Université                          xt+1 = Axt + But .                             (1)
+                                                                                                                                        de Lyon, 69134 Ecully, France.
+                                                                                                                                          This research was partially supported by the French Grant ANR DELICIO       We suppose that the pair (A, B) is stabilizable. The infinite-
+                                                                                                                                        (ANR-19-CE23-0006).                                                           horizon LQR problem asks for a stabilizing controller optimal
+                                                                                                                                        978-1-6654-3659-5/21/$31.00 ©2021 IEEE                                    2258
+                                                                                                                                            Authorized licensed use limited to: SHANGHAI UNIVERSITY. Downloaded on December 09,2026 at 13:32:54 UTC from IEEE Xplore. Restrictions apply.
+with respect to a quadratic cost function. By letting γ ∈ (0, 1]
+be a discount factor, the discounted problem considers the
+following cost function
+                         ∞
+                         X
+           Jγ (x, u) =         γ t (x>          >
+                                     t Qγ xt + ut Rγ ut ),          (2)
+                         t=0
+
+where Qγ = Qγ > ≥ 0 and Rγ = Rγ > > 0. In [3, Chapter
+4.3] it is shown that, for a given discount factor γ, the optimal
+controller u∗ for (1) with cost (2) is given as
+ u?t = Kγ? xt ,   Kγ? = −γ(Rγ + γB > Pγ B)−1 B > Pγ A, (3)
+where Kγ? is the optimal discounted gain and Pγ is the unique
+solution of the discounted Discrete-time Algebraic Riccati                                       Fig. 1: Actor-Critic structure
+Equation (DARE)
+Pγ = Qγ + γA> (Pγ − γPγ B(Rγ + γB > Pγ B)−1 B > Pγ )A.                     of the actor policy π θ are subsequently updated according
+                                                        (4)                to a different cost function J θ : Rn × Rm × Rp → R
+Equation (4) can be rewritten and solved as a standard                     depending on the new critic estimation. We can then define
+DARE for the new matrices A   e = √γA, B   e = √γB. From
+                                                                           the class of Actor-Critic algorithms A as the set of operators
+[5, Section 3], the value functions for the discounted LQR                 A := {a : Rp × Rq → Rp × Rq } with input (θ0 , φ0 )
+problem under the optimal controller are                                   and output (θκ̄ , φκ̄ ) such that, for any κ ∈ [0, κ̄] ⊆ N,
+       J?γ (xt ) = x>
+                    t Pγ xt ,       Q?γ (xt , ut ) = zt> Hγ zt ,    (5)    the parameters φ and θ are updated via Stochastic Gradient
+                                n+m
+                                                                           Descent [22, Chapter 9.3]. The classic formulation imposes
+with zt := col(xt , ut ) ∈ R  and Hγ given by                              θκ+1 = θκ − λθ ∇θ J θ and φκ+1 = φκ − λφ ∇φ J φ , where
+                Qγ + γA> Pγ A     γA> Pγ B                                 λφ , λθ are the positive learning rates, subscript κ identifies
+                                              
+       Hγ =                                      .                         a parameter vector at iteration κ, ∇θ is the gradient with
+                    γB > Pγ A   Rγ + γB > Pγ B
+                                                                           respect to the policy parameters, ∇φ is the gradient with
+In the discounted framework, closed-loop stability is depen-               respect to the critic value function parameters and κ̄ ∈ N
+dent on the choice of the discount factor γ. In [16, Section               is the iteration index such that ∇θ J θ ≤  and ∇φ J φ ≤ 
+IV, Corollary 3], the authors defined a conservative lower                 for some small  > 0 and for all κ ≥ κ̄. One of the most
+bound γ ∗ ∈ (0, 1], depending on Qγ and Rγ , such that                     common objective for updating the critic parameters asks for
+for any γ ∈ (γ ∗ , 1] the origin of the closed-loop (1), (3)               the minimization of
+is exponentially stable. Note that for γ = 1, we recover the
+so-called “undiscounted LQR” problem in which the cost                                         ∞
+                                                                                               X                                                    2
+function reads                                                              J φ (xt , ut ) =         r(xt , ut )+ Q̂φ (xt+1 , ut+1 )− Q̂φ (xt , ut ) .
+                                ∞                                                              t=0
+                                                                                                                                      (9)
+                               X
+        J(x, u) := J1 (x, u) =     x>         >
+                                     t Qxt + ut Rut ,    (6)
+                                      t=0
+                                                                           Most update procedures for algorithms learning a deter-
+                                                                           ministic policy exploit deterministic policy gradient theorem
+with optimal solution u? given by
+                                                                           [21]. Given a parametrized deterministic policy π θ and a set
+      u?t = K ? xt ,    K ? = −(R + B > P B)−1 B > P A,             (7)    S ⊂ Rn , deterministic policy gradient updates take the form
+with P the symmetric positive definite matrix solution of the                                          Z
+DARE                                                                           ∇θ J θ (xt , ut ) =          dπ (s)∇θ π θ (s)∇a Q̂φ (s, a)ds,     (10)
+                                                                                                        S
+  P = A> P A − A> P B(R + B > P B)−1 B > P A + Q.                   (8)
+                                                                           where ∇a the gradient
+                                                                                           R P∞ with     respect to the actions a = π θ (s)
+For the undiscounted problem, stability of the closed-loop                        π
+                                                                           and d (s) := S t=1 γ        t−1
+                                                                                                           Pr(x0 ) Pr(x0 → s, t, π θ )ds is
+system is always guaranteed.                                               the discounted state distribution, being Pr(x0 → s, t, π θ ) the
+C. Actor-Critic algorithms                                                 probability of reaching the state s ∈ S after transitioning for
+   Many state-of-the-art RL algorithms use Actor-Critic ar-                t time steps with initial condition x0 , following the policy
+chitectures [11] (see Figure 1). A key feature of the RL                   πθ .
+framework is that the environment (plant) returns a reward                 Remark. In the paper we will focus on algorithms learning
+r : Rn × Rm → R, which embeds information about the                        the parameter vector θ of a deterministic parametrized policy
+quality of the chosen action. In Actor-Critic algorithms, this             π θ : Rp → Rm via (10). However the proposed results can
+signal is used to update the parameter vector φ ∈ Rq of the                be directly extended to include methods exploiting stochastic
+critic value function estimator Q̂φ , according to a criterion             policy gradient updates since the proposed solution is inde-
+J φ : Rn × Rm × Rq → R. The parameter vector θ ∈ Rp                        pendent from the choice of the RL algorithm.
+                                                                       2259
+   Authorized licensed use limited to: SHANGHAI UNIVERSITY. Downloaded on December 09,2026 at 13:32:54 UTC from IEEE Xplore. Restrictions apply.
+D. Problem statement                                                       Moreover, the state-value function (5) of the discounted
+  Consider a deterministic discrete-time nonlinear system                  problem is finite.
+
+                        xt+1 = f (xt , ut ),                       (11)    Proof. See online extended version [23].
+
+with state solution (xt )t∈N taking values in Rn , control input              Based on Lemma 1, the undiscounted cost J in (6) can be
+(ut )t∈N taking values in R (m = 1), and f : Rn × R → Rn                   replaced by its discounted version (2) by using the weights
+being a continuously differentiable function in a neighbour-               (14). Thus, we obtain now a suitable form of the cost Jγ,RL
+hood of the origin. Without loss of generality we suppose that             for RL algorithms without affecting the local optimal solution
+f (0, 0) = 0 and we denote A := ∂f                     ∂f                  to the problem. Consequently, the reward r from (13) can be
+                                   ∂x (0, 0) and B := ∂u (0, 0).
+                                                                           set as
+Problem 1. Let J be an undiscounted cost function of the                                 r(xt , ut ) = x>          >
+                                                                                                        t Qγ xt + ut Rγ ut ,         (15)
+form (6) and assume a linearized model of the form (1) for
+(11) is known, with (A, B) stabilizable. The goal is to learn              with Qγ and Rγ defined as in (14). The value of γ is a
+an optimal parametrized control policy π θ : Rn ×Rp → U ⊆                  free parameter to be chosen as the most suitable one for the
+R with parameters θ ∈ Rp such that the origin of the closed-               algorithm convergence.
+loop system (11) with ut = π θ (xt ) is locally asymptotically             B. Control policy design
+stable for all θ ∈ Rp , namely
+                                                                              Our goal is to ensure local stability of the closed-loop
+             ∂π θ                                                          system (11) with ut = π θ (xt ), i.e. to satisfy the local ap-
+                  (0) = K ? ,   ∀ θ ∈ Rp ,           (12)
+              ∂x                                                           proximation constraint (12) independently from the parameter
+where K ? ∈ Rn is the LQR optimal gain given in (7).                       vector θ. To this end, we enforce a specific structure in
+                                                                           our control policy. Given any k ∈ N, we define Hk as the
+Remark. Solving the optimal problem implies requirement                    set of continuously differentiable functions h satisfying the
+(12) since K ? is the unique optimal solution to the local                 following
+problem. Moreover (12) ensures local stability around the
+origin by Lyapunov indirect theorem, being K ? stabilizing
+                                                                                     n
+                                                                              Hk := h ∈ C k+1 : Rn → R : lim sh(sx)j   j = 0, j ∈ [0, k],
+for the linearized system.                               /                                                    s→0 |x|
+                                                                                                                                     o
+                                                                                         h(sx)                                     n
+                   III. A LGORITHM DESIGN                                          lim sk+1 |x|k+1 6
+                                                                                                   = 0,  lim   h(sx) =  1, ∀x  ∈ R    .
+                                                                                    s→0                        |s|→∞
+   To solve the problem we rely on deep reinforcement learn-               The proposed control law is then designed as
+ing algorithms. Hence, we design a suitable cost setting the
+learning objective. Afterwards, we enforce a specific structure                           π θ (xt ) = π loc (xt ) + π θlearn (xt )
+on the learnt policy to guarantee that the approximation                                π loc (xt ) = K ? xt
+constraint (12) is satisfied.
+                                                                                      π θlearn (xt ) = h1 (xt ) µθ (xt ) − π loc (xt ) ,
+                                                                                                                                      
+                                                                                                                                               (16)
+A. Reward shaping
+                                                                           where h1 ∈ H1 and µθ : Rn → R is a scalar function to be
+   Rewards play a fundamental role in RL. Most RL algo-                    learnt by the RL agent which is parametrized by the set of
+rithms require the value function Jπ to have a finite value in             parameters θ ∈ Rp and satisfies the following assumption:
+order to converge. However, when defined as an infinite sum
+over time, boundedness of Jπ may not be always ensured.                    Assumption 1. The function µθ is locally Lipschitz.
+Hence, starting from J in (6) we look for a reward function                Remark. Since we consider deterministic policy gradient
+r : Rn × R → R and a discount factor γ ∈ (0, 1) defining a                 methods (e.g. DDPG [13] and TD3 [7]), the function µθ de-
+suitable γ-discounted function                                             notes the parametrized approximator to be trained. Note that
+                                   ∞
+                                   X                                       most NNs are locally Lipschitz since they are compositions
+                 Jγ,RL (x, u) =          γ t r(xt , ut )           (13)    of locally Lipschitz functions.                           /
+                                   t=0
+                                                                           Remark. The size of the guaranteed domain of attraction for
+which sets the learning objective for the agent.                           policy (16) can be controlled by shaping the function h1 .
+   In the following Lemma, we show that given any undis-                   The effect of the learnt component in a neighbourhood of
+counted problem of the form (6)-(7), we can always redefine                the origin is scaled by such a function. Hence, it is possible
+an associated discounted problem of the form (2)-(3) so that               to strongly reduce the contribution of π θlearn (xt ) in regions
+the optimal gains (7) and (3) coincide.                                    where we trust the LQR controller π loc to stabilize the
+Lemma 1. Consider system (1) and an associated undis-                      system.                                                        /
+counted optimal control problem of the form (6). Then, for                    In order to justify our choice for the control policy,
+any γ ∈ (0, 1], the optimal gain K ? defined in (7) is the                 in the following Proposition we prove that, by enforcing
+optimal solution of the discounted problem (2) with Qγ , Rγ                structure (16) in the control policy and assuming µθ satisfies
+defined as                                                                 Assumption 1, we can learn an arbitrary C 2 policy satisfying
+                                                                           the problem constraint (12).
+            Qγ = γQ + (1 − γ)P,                Rγ = γR.            (14)
+                                                                       2260
+   Authorized licensed use limited to: SHANGHAI UNIVERSITY. Downloaded on December 09,2026 at 13:32:54 UTC from IEEE Xplore. Restrictions apply.
+Proposition 1. The following statements hold.                              the learnt input µθ (xt ). Hence, the exploration noise which
+  1) Given any K ? ∈ Rn and any function π θ : Rn →                        is typically added to deterministic policies can be applied
+     R, π θ ∈ C 2 satisfying the local approximation con-                  directly on µθ (xt ). By doing so, during training π θ (xt ) is a
+     straint (12), for any function h1 ∈ H1 there always                   random variable with
+     exists a locally Lipschitz function µθ : Rn → R                           E π θ (xt ) = (1 − h1 (xt ))K ? xt + h1 (xt )E µθ (xt ) ,
+                                                                                                                                    
+     satisfying the equality (16) for all x ∈ Rn .
+                                                                             Var π θ (xt ) = h1 (xt )2 Var µθ (xt ) ,
+                                                                                                                
+  2) Let µθ satisfy Assumption 1, h1 ∈ H1 and π θ : Rn →
+     R as in (16). Then (12) is satisfied.                                 being µθ (xt ) the only random component. Since h1 ∈ H1 ,
+Proof. See online extended version [23].                                   the variance decreases the closer the system is to the equilib-
+                                                                           rium. Finally, the study suggests that each training episode
+Remark. Due to (16) being always enforced, the local guar-                 should be concluded once the equilibrium of the state-space
+anteed properties of classical LQR are ensured even for the                (i.e. an arbitrarily small neighbourhood of it) is reached.
+untrained policy.                                         /                This is in accordance with the fact that the agent is actually
+                                                                           learning only how to steer the system to the equilibrium point
+C. Main Result
+                                                                           and not how to keep it there, being the solution to the latter
+   In this section, we established how to design the objective             problem already provided by the local controller π loc .
+for the RL agent and how to structure the policy to be learnt.
+Now we present our solution to Problem 1. It can be solved                 B. Improving learning by reshaping the value function esti-
+via Lemma 1 and Proposition 1 by letting Assumption 1 hold.                mation
+                                                                              For designing critics, model-free RL algorithms usually
+Theorem 1. Let be given any algorithm a ∈ A. Consider the
+                                                                           rely on value functions in order to drive the policy towards
+cost (13) with the reward function r(xt , ut ) given by (15).
+                                                                           the optimal solution. We propose a value function estimator
+Then by selecting the the control policy π θ as in (16) and
+                                                                           built on the knowledge of the policy (16) and of the linear
+determining its parameter vector θ via a, Problem 1 is solved.
+                                                                           framework. Suppose we are interested in the action-value
+Proof. The reward function defined in (15) allows us to use                function under the control policy (16). Let us denote the its
+the discounted cost (13) without affecting the local solution              estimator by Q̂φπ (xt , ut ). Due to the structure of π θ , equation
+K ? thanks to Lemma 1, and without restricting our choice                  (5) provides a suitable local approximation. Consequently, we
+of γ ∈ (0, 1]. Then (16) ensures constraint (12) is always                 impose the following local constraint ∀zt ∈ Z, Z = {zt ∈
+satisfied via Proposition 1 and Assumption 1. Finally a ∈ A                Rn+1 : zt = (0, ut ), ∀ut ∈ U}
+allows the learning of the locally optimal policy parameters.
+                                                                                            Di Q̂φπ (zt ) = Di Q?γ (zt ), |i| ≤ 2 ,              (18)
+                                                                           with Di denoting the derivative of order i with the multi-
+   The proposed solution is independent from the choice of
+                                                                           index notation for multi-variable functions (see online ex-
+the deep reinforcement learning algorithm and it can be
+                                                                           tended version [23]). Similarly to the policy equation (16), the
+applied to a wide variety of existing model-free solutions.
+                                                                           estimated action-value function Q̂φπ (xt , ut ) for the nonlinear
+However we focused on Actor-Critic algorithms, since many
+                                                                           system (11) under (16) is modeled as
+of state-of-the art methods exploit the Actor-Critic archi-
+tecture. In [23, Appendix C] we present the procedure for                        Q̂φπ (xt , ut ) = Qloc (xt , ut ) + Q̂φlearn (xt , ut )
+learning the controller via an Actor-Critic algorithm.                          Qloc (xt , ut ) = Q?γ (xt , ut )                                 (19)
+                  IV. L EARNING THE POLICY                                    Q̂φlearn (xt , ut ) = h2 (xt )(Ωφ (xt , ut ) − Qloc (xt , ut )),
+   In the following section we study the behavior of the pro-              where h2 ∈ H2 , Ωφ : Rn × R → R is a parametrized
+posed solution during the training process. We also propose                function whose parameter vector φ ∈ Rq is learnt by the RL
+to structure the value function estimator in order to ensure               agent and satisfying the following assumption:
+the correctness of the estimation in the origin.
+                                                                           Assumption 2. The function Ωφ is locally Lipschitz.
+A. Training behavior
+                                                                              As for the control policy, we justify the design choice
+   For exploring the training behavior it is sufficient to
+                                                                           (19) via the following Proposition, showing that (19) and
+combine the update law (10) and the policy (16). Plugging
+                                                                           Assumption 2 allow learning a generic C 3 function satisfying
+the equality (16) in the deterministic policy gradient equation
+                                                                           the local constraint (18).
+(10) from Section II highlights that
+                                                                           Proposition 2. The following statements hold.
+                ∇θ π θ (xt ) = h1 (xt )∇θ µθ (xt ),                (17)
+                                                                             1) Given any Qloc ∈: Rn+1 → R, Qloc ∈ C 3 and any
+being µθ (xt ) the only term depending on the parameters.                       function Q̂φπ : Rn+1 → R, Q̂φπ ∈ C 3 satisfying the
+Equation (17) shows that the closer the system gets to the                      local approximation constraint (18) for any h2 ∈ H2 ,
+equilibrium point the smaller the updates become, since                         there always exists a locally Lipschitz function Ωφ :
+h1 ∈ H1 . Note that one can substitute the policy (16) in                       Rn+1 → R satisfying the equality (19) for all x ∈
+the nonlinear model (11) and obtain a new system under                          Rn , ∀u ∈ U ⊆ R.
+                                                                       2261
+   Authorized licensed use limited to: SHANGHAI UNIVERSITY. Downloaded on December 09,2026 at 13:32:54 UTC from IEEE Xplore. Restrictions apply.
+  2) Let Ωφ satisfy Assumption 2, h2 ∈ H2 and Q̂φπ :
+     Rn+1 → R as in (19). Then (18) is satisfied.
+Proof. The proof follows the same steps performed in the
+proof of Proposition 1. Note that (18) holds for all points
+in Z instead of the single point scenario of Proposition 1.
+Moreover, we match the second order approximation via h2 ∈
+H2 .
+
+                   V. S IMULATION RESULTS
+  We run simulations in a frictionless inverted pendulum
+environment. The system nonlinear model is
+ αt+1 = αt + ωt ∆t
+             3g                  3                                                       (a) Estimated level set for saturated LQR
+ ωt+1 = ωt −    sin(αt + π)∆t +      [sat(ut ) + dt ]∆t,
+             2`                 2m`2
+where α ∈ [−π, π) is the angle between the position of the
+pendulum and the top vertical one, ω ∈ R is its rate of
+change, sat(·) is a saturation function limiting the control
+input torque ut in [−2, 2], dt is wind disturbance affecting
+the system, ∆t = 0.05 is the discretization step, g = 10 is the
+gravitational acceleration, ` = 1 is the length of the pendulum
+and m = 1 is its mass. We denote xt := (αt , ωt )> . The
+goal is to stabilize the pendulum at the unstable equilibrium
+(x? , u? ) = (0, 0), corresponding to the top vertical position,
+starting from any random initial condition. The parameters
+of the discounted LQR problem for the linearized system are                                  (b) Episode return during training
+                 
+           1 0
+ Qγ =               , Rγ = 0.001, γ = 0.99,
+           0 0.1
+                                                                         64 units for the first hidden layer and 32 units as the second
+   ?
+                                             8.088 0.4782
+ K = −19.3006 −5.9918 , P =                                   .            one, both for the critic and for the actor, and a learning rate
+                                             0.4782 0.1624
+                                                                           of λ = 0.00371.
+We train the proposed policy using a state-of-the-art deep                    We first analyze the learning performances. For each
+reinforcement learning algorithm, namely TD3 [7]. The nom-                 training episode dt = 0, ∀t ∈ R and the initial condition is
+inal version of the learning algorithm comes from Stable                   randomly sampled. From Figure 2b we can infer that classical
+Baselines 3 library [17] and it is adapted to include our policy           LQR succeeds only if the initial state lies inside it’s domain
+(16) and value function (19), following the steps in [23,                  of attraction. Its performances strongly fluctuates since the
+Appendix C]. Since most of RL algorithms are designed to                   magnitude of the return of an episode (i.e. the final cost of
+maximize the expected reward, we simply invert the sign of                 the episode) is very big (bad) if the initial condition lies
+r(xt , ut ) and Qloc (xt , ut ). Each training episode is stopped          outside of its domain of attraction or quite small (good) if the
+as soon as the state enters a small circular area of radius                system starts close to the equilibrium. On the other hand, our
+10−5 centered in the origin, or their time limit is reached.               solution behaves comparably to the nominal TD3 algorithm.
+                                                        >
+We use the functions h1 (x) = tanh(tanh−1 (0.99) x cP x ) and                 We also study the stability of the closed loop system. Dur-
+                                    >     3
+h2 (x) = tanh(tanh−1 (0.99)( x cP x ) 2 ), which saturate out-             ing training, we periodically evaluate the policy by running
+side the Lyapunov level set {V (x) = c}, with c ∈ R>0 . The                an experiment in a different environment corrupted by uncer-
+value of c is estimated by sampling random initial conditions              tainties. We simulate measurement noise ut = π θ (xt + wt ),
+and testing the convergence to the equilibrium point, see                  wt ∼ N (0, 0.03) and mass mismatch mreal = 1.2mtrain .
+Figure 2a, and we select c = 0.47.                                         Moreover, the input is perturbed by external sinusoidal wind
+                                                                                            π
+   We evaluate the performances and stability of our solution              dt = 0.36 sin( 50  t). A “stability score” is extracted as the
+by comparing the results with the simple LQR and the                       maximum of the norm of the error vector at steady state. We
+nominal version of the algorithm. Standard TD3 is trained                  run the stability evaluation episodes twice, at first with initial
+with the same reward function (15). In order to allow good                 condition x0 = (0.945π, 0)> , close to the position “down”
+training, episodes are not stopped as soon as a neighbourhood              of the pendulum, then with x0 = (0, 0)> , corresponding to
+of the origin is reached, but at end of their time length limit.           the desired equilibrium point. Figure 3 clearly shows that
+We use the same hyperparameters for both the standard and                  the RL approach focuses solely on performances. Moreover,
+the locally asymptotically stable version of the algorithm: 3-             we note that as h1 (x) → 1, the learnt component becomes
+layers fully-connected NNs with ReLU activation functions,                 predominant, possibly affecting stability.
+                                                                       2262
+   Authorized licensed use limited to: SHANGHAI UNIVERSITY. Downloaded on December 09,2026 at 13:32:54 UTC from IEEE Xplore. Restrictions apply.
+                                                                              [5]   S-J. Bradtke. “Reinforcement learning applied to linear
+                                                                                    quadratic regulation”. In: Advances in neural informa-
+                                                                                    tion processing systems. 1993, pp. 295–302.
+                                                                              [6]   Y. Chow et al. “Lyapunov-based safe policy opti-
+                                                                                    mization for continuous control”. In: arXiv preprint
+                                                                                    arXiv:1901.10031 (2019).
+                                                                              [7]   S. Fujimoto, H. Hoof, and D. Meger. “Addressing
+                                                                                    function approximation error in actor-critic methods”.
+                                                                                    In: International Conference on Machine Learning.
+                                                                                    PMLR. 2018, pp. 1587–1596.
+                                                                              [8]   M. Han et al. “Actor-critic reinforcement learning for
+                                                                                    control with stability guarantee”. In: arXiv preprint
+                                                                                    arXiv:2004.14288 (2020).
+                                                                            [9]     H-K. Khalil. Nonlynear systems. 3rd ed. 2002.
+                                                                           [10]     D-E. Kirk. Optimal Control Theory: An Introduction.
+                                                                                    First Printing. Prentice-Hall networks series. Prentice
+                                                                                    Hall, 1970.
+                                                                           [11]     V. R. Konda and J. N. Tsitsiklis. “Actor-critic algo-
+                                                                                    rithms”. In: (2000), pp. 1008–1014.
+                                                                           [12]     V. CV Kumar, S. Ha, and K. Yamane. “Improving
+                                                                                    model-based balance controllers using reinforcement
+                                                                                    learning and adaptive sampling”. In: 2018 IEEE In-
+                                                                                    ternational Conference on Robotics and Automation
+                                                                                    (ICRA). IEEE. 2018, pp. 7541–7547.
+                                                                           [13]     T. P. Lillicrap et al. “Continuous control with
+                                                                                    deep reinforcement learning”. In: arXiv preprint
+  Fig. 3: Stability of policies during training (smoothed)                          arXiv:1509.02971 (2015).
+                                                                           [14]     V. Mnih et al. “Playing atari with deep reinforcement
+                                                                                    learning”. In: arXiv preprint arXiv:1312.5602 (2013).
+                       VI. C ONCLUSIONS                                    [15]     T. J. Perkins and A. G. Barto. “Lyapunov design for
+                                                                                    safe reinforcement learning”. In: Journal of Machine
+   We presented a solution addressing the design of LQR
+                                                                                    Learning Research 3.Dec (2002), pp. 803–832.
+controller for nonlinear system. By uniting basic knowl-
+                                                                           [16]     R. Postoyan et al. “Stability analysis of discrete-time
+edge on the system behavior around an equilibrium point
+                                                                                    infinite-horizon optimal control with discounted cost”.
+and deep reinforcement learning techniques we provided
+                                                                                    In: IEEE Transactions on Automatic Control 62.6
+a controller ensuring classical local LQR guarantees and
+                                                                                    (2016), pp. 2736–2749.
+experimental global attractiveness. The proposed method is
+                                                                           [17]     A. Raffin et al. Stable Baselines3. https://github.com/
+directly implementable starting from standard RL algorithms.
+                                                                                    DLR-RM/stable-baselines3. 2019.
+Even if the procedure is proposed for single input systems,
+                                                                           [18]     J. Randløv, A. Barto, and M. Rosenstein. “Combining
+it can be straightforwardly expanded to higher dimensions.
+                                                                                    reinforcement learning with a local control algorithm”.
+Simulations proved our solution improves both the classical
+                                                                                    In: Proc. Seventeenth Intl. Conf. on Machine Learning
+control via linearization and standard RL algorithms.
+                                                                                    (2000), pp. 775–782.
+                           R EFERENCES                                     [19]     J. Schulman et al. “Proximal policy optimization algo-
+ [1] F. Berkenkamp et al. “Safe learning of regions of at-                          rithms”. In: arXiv preprint arXiv:1707.06347 (2017).
+     traction for uncertain, nonlinear systems with gaussian               [20]     D. Silver et al. “A general reinforcement learning algo-
+     processes”. In: 2016 IEEE 55th Conference on Deci-                             rithm that masters chess, shogi, and Go through self-
+     sion and Control (CDC). IEEE. 2016, pp. 4661–4666.                             play”. In: Science 362.6419 (2018), pp. 1140–1144.
+ [2] F. Berkenkamp et al. “Safe model-based reinforcement                  [21]     D. Silver et al. “Deterministic policy gradient al-
+     learning with stability guarantees”. In: arXiv preprint                        gorithms”. In: International conference on machine
+     arXiv:1705.08551 (2017).                                                       learning. PMLR. 2014, pp. 387–395.
+ [3] D. P. Bertsekas. “Dynamic Programming and Optimal                     [22]     R. S. Sutton and A. G. Barto. Reinforcement learning:
+     Control 4th Edition, Volume II Chapter 4 Noncontrac-                           An introduction. MIT press, 2018.
+     tive Total Cost Problems”. In: (2018).                                [23]     S. Zoboli et al. “Reinforcement learning policies with
+ [4] D. P. Bertsekas. Reinforcement Learning and Optimal                            local LQR guarantees for nonlinear discrete-time sys-
+     Control. 2nd Printing. Athena scientific, 2018.                                tems”. In: hal-3353584 (2021).
+
+
+
+                                                                       2263
+   Authorized licensed use limited to: SHANGHAI UNIVERSITY. Downloaded on December 09,2026 at 13:32:54 UTC from IEEE Xplore. Restrictions apply.
+

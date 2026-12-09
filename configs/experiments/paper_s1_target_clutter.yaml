@@ -1,0 +1,38 @@
+# Stage 1: goal-centred clutter. Old scene profiles and checkpoint configs stay unchanged.
+includes:
+  - paper_s1_generalization_static.yaml
+
+thesis:
+  # Bounded goal/layout retries; count and shapes stay fixed throughout.
+  scene_sample_max_attempts: 256
+  generalization_scenes:
+    enabled: false
+  static_obstacle_count_probabilities: {1: 0.2, 2: 0.2, 3: 0.2, 4: 0.2, 5: 0.2}
+  static_obstacle_box_episode_probability: 0.0
+  hybrid_static_obstacle_count_probabilities: null
+  target_scenes:
+    enabled: true
+    families: {side_entry: 0.5, between_objects: 0.3, staggered: 0.2,
+               frame: 0.0, front_shelf: 0.0, top_box: 0.0, multi_shelf: 0.0}
+    # Explicitly clear saved mixture overrides when evaluating one profile.
+    family_parameters: null
+    max_layout_attempts: 24
+    radius_range_m: [0.25, 0.38]
+    half_extents_min_m: [0.04, 0.04, 0.10]
+    half_extents_max_m: [0.08, 0.08, 0.20]
+    # Explicit sphere radii: grounded balls must reach the approach height.
+    sphere_radius_range_m: [0.10, 0.16]
+    surface_gap_m: 0.03
+    # Objects rest directly on the existing mounting plane; no extra support body.
+    # Target height is measured above that plane.
+    goal_height_range_m: [0.10, 0.32]
+    opening_width_range_m: [0.42, 0.58]
+    opening_height_range_m: [0.30, 0.42]
+    depth_range_m: [0.36, 0.48]
+    target_depth_range_m: [0.12, 0.25]
+    panel_thickness_m: 0.025
+    yaw_jitter_rad: 1.2
+    clutter_yaw_jitter_rad: 0.15
+    require_approach_obstruction_families: [side_entry, staggered]
+    shelf_levels: 2
+    other_shelf_height_m: 0.20

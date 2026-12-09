@@ -1,0 +1,41 @@
+{
+  "started_at": "2026-12-09T13:02:54.343248+08:00",
+  "motion_checkpoint": "/home/c211/jxf/new/123/outputs/ppo/s2_target_linear_fused_fast_pipeline_20261208_144233/residual/checkpoints/step_54931584.pt",
+  "gate_checkpoint": "/home/c211/jxf/new/123/outputs/ppo/s2_target_linear_fused_fast_pipeline_20261208_144233/gate/checkpoints/step_3000000.pt",
+  "families": [
+    "side_entry",
+    "between_objects",
+    "staggered",
+    "frame",
+    "front_shelf",
+    "top_box",
+    "multi_shelf"
+  ],
+  "scenes": [
+    "static",
+    "hybrid"
+  ],
+  "episodes_per_group": 1000,
+  "expected_groups": 14,
+  "total_episodes": 14000,
+  "seed_start": 41001,
+  "deterministic": true,
+  "same_seed_range_in_every_group": true,
+  "dynamic_composition": "static target layout plus exactly one certified blocking mover",
+  "obstacle_speed_m_s": 0.05,
+  "motion": "one_way_linear",
+  "prediction_window_start_s": 0.2,
+  "diagnostics": "full",
+  "physical_contacts": "each physics substep",
+  "paired_geometry": false,
+  "pairing_note": "Shared seeds do not imply identical static geometry across static/hybrid resets.",
+  "evaluation_group_configs": {
+    "hybrid_top_box": "configs/experiments/evaluation/s2_target_linear_top_box_extended_sampling.yaml"
+  },
+  "top_box_sampling_override": {
+    "original_goal_attempts": 256,
+    "goal_attempts": 1024,
+    "reason": "Seed 41001 exhausted original scene sampling bound. Preserve seed and geometry constraints; allow more goal attempts.",
+    "failed_attempt_log": "hybrid_top_box.attempt256.log"
+  }
+}

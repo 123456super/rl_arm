@@ -7,7 +7,7 @@ import argparse
 import csv
 import json
 from copy import deepcopy
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from pathlib import Path
 import time
 
@@ -16,6 +16,10 @@ from rl_risk_sac.simulation import mujoco_backend as p
 import torch
 
 from rl_risk_sac.algorithms.thesis_ppo import ThesisPPOAgent, load_policy_for_evaluation
+from rl_risk_sac.envs.generalization_scenes import validate_scene_reference_actor
+from rl_risk_sac.risk.rl_gate import (
+    GateEpisode, compose_gate_actions, gate_features, load_gate_for_environment, stack_gate_features,
+)
 from rl_risk_sac.tasks.reference_reaching import (
     base_predicted_envelope_clearances,
     compose_bidirectional_action,
@@ -275,6 +279,9 @@ def keep_camera_interactive(
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--checkpoint", type=Path, required=True)
+    parser.add_argument('--rl-gate-checkpoint', type=Path, help='Replay the PPO gate over frozen Base / Base+Residual.')
+    parser.add_argument('--terminal-lqr', action='store_true', help='Enable local LQR precision refinement.')
+    parser.add_argument('--terminal-lqr-config', type=Path, help='Terminal LQR settings YAML; enables refinement.')
     parser.add_argument('--allow-stage-transfer', action='store_true',
                         help='Replay S2 using compatible S1 weights without training.')
     parser.add_argument(
@@ -381,6 +388,13 @@ def parse_args() -> argparse.Namespace:
         default=(0.0, 0.35, 0.35), metavar=("X", "Y", "Z"),
     )
     args = parser.parse_args()
+    from rl_risk_sac.envs.terminal_lqr import TerminalLQR, load_terminal_lqr_settings, LQR_INFO_KEYS
+    lqr_settings = (load_terminal_lqr_settings(args.terminal_lqr_config)
+                    if args.terminal_lqr or args.terminal_lqr_config else None)
+    if args.rl_gate_checkpoint:
+        if args.scene not in {'static', 'hybrid'} or args.residual_handoff_mode not in {'latched25', 'cutoff25'}:
+            parser.error('RL gate replaces legacy handoff and requires static/target-hybrid S1 scenes')
+        args.residual_cutoff_position_m = None
     if not np.isfinite(args.playback_speed) or args.playback_speed <= 0.0:
         parser.error("--playback-speed must be finite and positive")
     if args.residual_cutoff_position_m is not None and (
@@ -442,18 +456,23 @@ def main() -> None:
     stage = args.stage or checkpoint_stage
     if stage not in {"s0", "s1", "s2"}:
         raise ValueError(f"invalid checkpoint stage {stage!r}")
+    if args.rl_gate_checkpoint and stage != 's1':
+        raise ValueError('RL gate v1 requires a frozen S1 checkpoint')
     bidirectional_latched = args.residual_handoff_mode == "bidirectional_latched"
     bidirectional = args.residual_handoff_mode in {"bidirectional", "bidirectional_latched"}
     if bidirectional and stage == "s0":
         raise ValueError("bidirectional mode requires an S1/S2 Residual checkpoint")
     if stage == "s0" and args.scene != "none":
         raise ValueError("S0 replay supports only --scene none")
-    if args.scene in {"dynamic", "hybrid"} and stage != "s2":
+    target_hybrid_gate = bool(args.rl_gate_checkpoint and stage == 's1' and args.scene == 'hybrid')
+    if args.scene in {"dynamic", "hybrid"} and stage != "s2" and not target_hybrid_gate:
         raise ValueError("dynamic and hybrid replay require an S2 checkpoint")
 
     config = load_evaluation_config(
         payload, stage, args.seed, args.device, args.config
     )
+    if target_hybrid_gate and not config['thesis'].get('target_dynamic', {}).get('enabled', False):
+        raise ValueError('S1 hybrid gate replay requires explicit target_dynamic configuration')
     if args.static_obstacle_shape is not None:
         if args.scene != "static" or stage == "s0":
             parser.error("--static-obstacle-shape requires an S1/S2 --scene static evaluation")
@@ -513,6 +532,8 @@ def main() -> None:
             goal_env.close()
 
     render_mode = None if args.headless else "human"
+    if args.rl_gate_checkpoint:
+        config['thesis']['terminate_on_collision'] = True
     env = ThesisHomotopyEnv(config, render_mode=render_mode)
     if args.static_obstacle_layout == "low_overpass":
         env.configure_evaluation_low_overpass(
@@ -522,6 +543,7 @@ def main() -> None:
         )
     camera_input = CameraInputState()
     trace: list[dict[str, object]] = []
+    terminal_lqr = None
     try:
         if not args.headless:
             p.configureDebugVisualizer(
@@ -551,18 +573,29 @@ def main() -> None:
             **forced_goal,
         )
         observation, reset_info = env.reset(seed=args.seed)
+        if lqr_settings is not None:
+            terminal_lqr = TerminalLQR(env, lqr_settings)
+        rl_gate, gate_settings = (load_gate_for_environment(args.rl_gate_checkpoint, env, checkpoint)
+                                  if args.rl_gate_checkpoint else (None, None))
+        gate_episode = GateEpisode(observation, reset_info, env.horizon, gate_settings) if rl_gate else None
         if not args.headless:
             draw_goal(
                 env.client_id,
                 np.asarray(reset_info["goal_position"], dtype=np.float64),
                 np.asarray(reset_info["goal_quaternion"], dtype=np.float64),
             )
+            if target_hybrid_gate:
+                for body, moving in zip(env._obstacle_body_ids, env.obstacle_dynamic_mask, strict=True):
+                    p.changeVisualShape(body, -1,
+                        rgbaColor=[.95, .15, .10, 1.] if moving else [.45, .60, .75, .6],
+                        physicsClientId=env.client_id)
 
         obs_dim = int(env.observation_space.shape[0])
         action_dim = int(env.action_space.shape[0])
         agent = ThesisPPOAgent(obs_dim, action_dim, config)
         load_policy_for_evaluation(agent, payload["agent"],
             allow_stage_transfer=args.allow_stage_transfer)
+        validate_scene_reference_actor(agent, config)
         if bidirectional and not getattr(agent, "base_clearance_prediction_enabled", False):
             raise ValueError("bidirectional mode requires eight Base clearance predictions")
         reward_config = config["thesis"]["reward"]
@@ -602,13 +635,24 @@ def main() -> None:
         while not (terminated or truncated):
             prepared_observations = agent.prepare_observations(observation[None, :], env)
             position_errors = np.asarray([current_position_error], dtype=np.float32)
-            actions, _logp, _values, policy = agent.act_for_deployment(
-                prepared_observations,
-                position_errors,
-                residual_cutoff_position_m=(None if bidirectional else args.residual_cutoff_position_m),
-                base_handoff_latched=(base_handoff_latched
-                                      if args.residual_handoff_mode == "latched25" else None),
-            )
+            if rl_gate is not None:
+                full, _logp, _values, policy = agent.act(prepared_observations, deterministic=True)
+                base = agent.predict_base_actions(observation[None])
+                inputs = gate_features(env, observation, base[0], full[0], gate_episode.previous_mode,
+                                       gate_episode.hold, gate_settings.final_hold_steps)
+                gate_modes, gate_probabilities = rl_gate.select(stack_gate_features([inputs]))
+                actions = compose_gate_actions(base, full, gate_modes)
+                policy.update(base_actions=base, policy_actions=full, residual_actions=full-base,
+                              residual_authority=gate_modes.astype(np.float32),
+                              base_handoff_latched=np.zeros(1, dtype=bool))
+            else:
+                actions, _logp, _values, policy = agent.act_for_deployment(
+                    prepared_observations,
+                    position_errors,
+                    residual_cutoff_position_m=(None if bidirectional else args.residual_cutoff_position_m),
+                    base_handoff_latched=(base_handoff_latched
+                                          if args.residual_handoff_mode == "latched25" else None),
+                )
             if bidirectional:
                 current_gaps, predicted_gaps = base_predicted_envelope_clearances(
                     prepared_observations, max_obstacles=agent.max_obstacles,
@@ -644,9 +688,14 @@ def main() -> None:
                 terminated,
                 truncated,
                 info,
-            ) = env.step(
+            ) = (terminal_lqr.step if terminal_lqr is not None else env.step)(
                 executed_action,
             )
+            if terminal_lqr is not None:
+                executed_action = np.asarray(info['terminal_lqr_executed_action'], dtype=np.float32)
+                if info['terminal_lqr_active']:
+                    residual_authority = 0.
+                    residual_disabled = True
             residual_penalty, _ = residual_action_penalty(
                 residual_action,
                 float(info["goal_error_norm"]),
@@ -679,6 +728,10 @@ def main() -> None:
                 - residual_penalty
                 - composition_penalty
             )
+            if gate_episode is not None:
+                reward, gate_done, gate_task = gate_episode.advance(next_observation, info, int(gate_modes[0]),
+                    external_control=bool(info.get('terminal_lqr_active', False)))
+                terminated = bool(terminated or gate_done)
             episode_return += reward
             current_position_error = float(info["goal_error_norm"])
             ee_position = np.asarray(info["ee_position"], dtype=np.float64)
@@ -745,6 +798,13 @@ def main() -> None:
                     info["joint_acceleration_limiter_fraction"]
                 ),
             })
+            if gate_episode is not None:
+                trace[-1].update(rl_gate_mode=int(gate_modes[0]),
+                    rl_gate_avoidance_probability=float(gate_probabilities[0]),
+                    rl_gate_final_hold=gate_episode.hold, rl_gate_task_success=gate_task['success'])
+            if terminal_lqr is not None:
+                trace[-1].update({key: info[key] for key in LQR_INFO_KEYS
+                                 if key != 'terminal_lqr_executed_action'})
             if step == 1 or step % args.log_every == 0 or terminated or truncated:
                 flags = "".join((
                     "O" if info["obstacle_collision"] else "-",
@@ -783,8 +843,17 @@ def main() -> None:
             "best_position_m": min(row["position_error_m"] for row in trace),
             "collision": collision_seen,
             "residual_cutoff_position_m": args.residual_cutoff_position_m,
-            "residual_handoff_mode": args.residual_handoff_mode,
+            "residual_handoff_mode": 'rl_gate' if rl_gate is not None else args.residual_handoff_mode,
+            "rl_gate_checkpoint": str(args.rl_gate_checkpoint.resolve()) if rl_gate is not None else None,
+            "rl_gate_final_hold_success": gate_task['success'] if rl_gate is not None else None,
             "bidirectional_parameters": bidirectional_parameters(args) if bidirectional else None,
+            "terminal_lqr": (dict(settings=asdict(lqr_settings),
+                active_steps=sum(int(r['terminal_lqr_active']) for r in trace),
+                entries=terminal_lqr.entries, exits=terminal_lqr.exits,
+                rejections=terminal_lqr.rejections,
+                precision_success=bool(info['terminal_lqr_precision_success']
+                                       and not any(collision_seen.values()))))
+                if terminal_lqr is not None else None,
         }
         print(json.dumps(summary, ensure_ascii=False, indent=2), flush=True)
 
@@ -831,6 +900,8 @@ def main() -> None:
                     hold_seconds=args.hold_seconds,
                 )
     finally:
+        if terminal_lqr is not None:
+            terminal_lqr.close()
         env.close()
 
 

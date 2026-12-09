@@ -1,0 +1,76 @@
+{
+  "network_parameters_bitwise_equal": true,
+  "gate_contract_validated_on_load": true,
+  "seven_replays": [
+    {
+      "family": "side_entry",
+      "seed": 41603,
+      "success": true,
+      "steps": 100,
+      "full_step_trace_identical": true,
+      "final_position_m": 0.001657619490288198
+    },
+    {
+      "family": "between_objects",
+      "seed": 41823,
+      "success": true,
+      "steps": 100,
+      "full_step_trace_identical": true,
+      "final_position_m": 0.00046496797585859895
+    },
+    {
+      "family": "staggered",
+      "seed": 41463,
+      "success": true,
+      "steps": 100,
+      "full_step_trace_identical": true,
+      "final_position_m": 0.001055561937391758
+    },
+    {
+      "family": "frame",
+      "seed": 41420,
+      "success": true,
+      "steps": 100,
+      "full_step_trace_identical": true,
+      "final_position_m": 0.000926779059227556
+    },
+    {
+      "family": "front_shelf",
+      "seed": 41383,
+      "success": true,
+      "steps": 100,
+      "full_step_trace_identical": true,
+      "final_position_m": 0.0018371379701420665
+    },
+    {
+      "family": "top_box",
+      "seed": 41520,
+      "success": true,
+      "steps": 100,
+      "full_step_trace_identical": true,
+      "final_position_m": 0.0015834259102120996
+    },
+    {
+      "family": "multi_shelf",
+      "seed": 41166,
+      "success": true,
+      "steps": 100,
+      "full_step_trace_identical": true,
+      "final_position_m": 0.001594240078702569
+    }
+  ],
+  "all_700_step_trace_rows_identical": true,
+  "full_evaluations": {
+    "groups": 14,
+    "episodes": 14000,
+    "original_json_csv_byte_identical": true
+  },
+  "related_tests_passed": 55,
+  "post_retirement_evaluation": {
+    "scene": "hybrid_top_box",
+    "seed": 41520,
+    "success": true,
+    "original_directory_absent": true,
+    "formal_evaluator_loaded_archived_pair": true
+  }
+}

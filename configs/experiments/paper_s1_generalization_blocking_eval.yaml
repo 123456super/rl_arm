@@ -1,0 +1,11 @@
+# Diagnostic evaluation: equal count weights and one verified Base-path blocker.
+includes:
+  - paper_s1_generalization_static.yaml
+
+thesis:
+  # Keep each seed's fixed count/shape/blocker plan while trying more goals.
+  # Seed 41416 needs 11 goals; the training budget of 8 is too small here.
+  scene_sample_max_attempts: 128
+  static_obstacle_count_probabilities: {1: 0.20, 2: 0.20, 3: 0.20, 4: 0.20, 5: 0.20}
+  generalization_scenes:
+    static_path_count_probabilities: {0: 0.0, 1: 1.0, 2: 0.0}

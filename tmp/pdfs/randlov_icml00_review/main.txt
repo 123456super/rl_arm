@@ -1,0 +1,610 @@
+        Combining Reinforcement Learning with a Local Control Algorithm
+
+
+Jette Randløv                                                                                RANDLOV @ NBI . DK
+CATS, Niels Bohr Institute, University of Copenhagen, Blegdamsvej 17, DK-2100 Copenhagen Ø, Denmark
+Andrew G. Barto                                                                                     BARTO @ CS . UMASS . EDU
+Michael T. Rosenstein                                                                                 MTR @ CS . UMASS . EDU
+Department of Computer Science, University of Massachusetts, Amherst, MA 01003 USA
+
+
+
+                         Abstract                                Vincent’s algorithm applies to nonlinear systems that are
+     We explore combining reinforcement learning                 chaotic or that can be made to produce chaotic behavior
+     with a hand-crafted local controller in a man-              by an open-loop control. Called the chaotic control algo-
+     ner suggested by the chaotic control algorithm of           rithm, it works as follows. A closed-loop controller, which
+     Vincent, Schmitt and Vincent (1994). A closed-              we will call the local controller, is designed using standard
+     loop controller is designed using conventional              design methods that is guaranteed to drive the system to
+     means that creates a domain of attraction about             the desired target state from any state within some neigh-
+     a target state. Chaotic behavior is used or in-             borhood of the target and to stabilize the system there. The
+     duced to bring the system into this region, at              largest such neighbourhood is called the controllable set of
+     which time the local controller is turned on to             the local controller. If the controllable set intersects the
+     bring the system to the target state and stabilize          system’s chaotic attractor, then starting from any state in
+     it there. We describe experiments in which we               the domain of attraction of the chaotic attractor will guar-
+     use reinforcement learning instead of, and in ad-           antee that the system will eventually enter the controllable
+     dition to, chaotic behavior to learn an efficient           set. The chaotic control algorithm detects when the sys-
+     policy for driving the system into the local con-           tem enters the controllable set, or a subset thereof, and then
+     troller’s domain of attraction. Using a simulated           turns on the local controller (and at the same time turns off
+     double pendulum, we illustrate how this method              the open-loop controller that may have been used to induce
+     allows reinforcement learning to be effective in            chaotic behavior). Under this closed-loop control, the sys-
+     a problem that cannot be easily solved by rein-             tem then stabilizes at the target state.
+     forcement learning alone, and we show how rein-             The key requirements are that a suitable local controller can
+     forcement learning can improve upon the chaotic             be designed such that its controllable set has a non-empty
+     control algorithm when the domain of attraction             intersection with the chaotic attractor and that entry into the
+     can only be approximately determined. Similar               controllable set, or a subset thereof, can be detected. Vin-
+     results are shown using the Hénon map. This is a            cent (1997b) and Vincent and Grantham (1997) start with a
+     simple and effective way of extending reinforce-            system model, linearize it about the target state, and design
+     ment learning to more difficult problems.                   a linear quadratic regulator (LQR) about the target state us-
+                                                                 ing standard LQR methods (e.g., Ogata, 1987). Various
+                                                                 methods exist for determining the controllable set, but it
+1. Introduction                                                  is often necessary to settle for an approximation. In some
+                                                                 cases only a rough approximation of the controllable set is
+For reinforcement learning (RL) methods to find wider use
+                                                                 possible, and it is necessary to turn on the local controller
+as on-line methods for improving control performance of
+                                                                 several times before the system is captured to the desired
+real systems it is important to devise methods that take
+                                                                 target state, turning it off each time the system exits the pu-
+advantage of existing control methodologies to 1) reduce
+                                                                 tative controllable set (Vincent, Schmitt, & Vincent 1994).
+the complexity of the learning problem and 2) to provide
+for acceptable system behavior during learning. In this pa-      This chaotic control algorithm suggests several ways that
+per we explore combining RL with an algorithm proposed           RL can be similarly used in conjunction with chaotic be-
+by Vincent, Schmitt, and Vincent (1994) that switches be-        havior and a hand-crafted local controller. Assume that we
+tween chaotic behavior and a local controller to bring a         have been able to design a local controller for a desired tar-
+nonlinear system to a target state and stabilize it there (see   get state and that we have a method for determining when
+also Vincent, 1997a, 1997b; Vincent & Grantham, 1997).           the system enters its controllable set (or a reasonably large
+subset of it). RL can adjust a closed-loop controller for use                             where θ1 and θ2 are respectively the angles from the first
+outside of the controllable set with the objective of reach-                              and second links to vertical; m1 1 kg and m2 1 kg are
+ing the controllable set in minimum time. If the system                                   the respective masses of the first and second links; s1 1
+is chaotic, or is made to exhibit chaotic behavior via an                                 meter and s2 1 meter are their lengths; and τ1 and τ2
+open-loop control, this chaotic behavior can be used as the                               are the torques the controller applies at the first and second
+mode of exploration of the RL system. With this scheme,                                   joints.
+                                                                                          
+                                                                                                    The maximum torque is 8.5 newtons, so that τ1  τ2 
+the prior knowledge embodied in the local controller can                                     8  5N  8  5N .
+make the learning part of the task much easier due to the                                                                         Base of pendulum
+                                                                                          The system starts with both
+increased size of the RL system’s goal set (now the control-
+                                                                                          links hanging motionless
+lable set of the local controller). At the same time—if the
+                                                                                          downwards.        The objec-
+rewards are defined appropriately—RL can improve upon                                                   PSfrag replacements         s1
+                                                                                          tive is to balance both links
+the chaotic control algorithm by learning to avoid states
+                                                                                          straight up vertically, i.e.,         θ1
+in the putative controllable set of the local controller that
+                                                                                          to stabilize about the tar-
+are not in its actual controllable set. These are states from                                                                            m1
+                                                                                          get state  θ1 θ2 π  θ̇1
+which the local controller cannot stabilize the system.
+                                                                                          θ̇2     0 .    Although the                      s2
+                                                                                                                                         θ2
+In this paper we describe several experiments motivated                                   motors generate sufficient
+                                                                                                                                                   m2
+by these ideas using a simulated double pendulum moti-                                    torque to produce stability
+vated by the work of Vincent, Schmitt and Vincent (1994).                                 in the neighbourhood of the        Figure 1. The Double Pen-
+We then describe experiments with a simpler but naturally                                 target state, they do not          dulum. There is a motor at
+chaotic system, the Hénon map, motivated by the work of                                   generate sufficient torque to      each joint.
+Vincent (1997b), that allowed us to further explore some of                               achieve this target directly
+the questions raised by the double pendulum results.                                      from the initial state without following an oscillatory tra-
+                                                                                          jectory. It is an underpowered nonlinear system for which
+A variety of methods have been proposed for using domain
+                                                                                          no linear controller is globally effective. We simulated this
+knowledge and/or learned models for improving learning
+                                                                                          system using an Euler method with a step size of 0.001 sec-
+on pendulum swingup tasks related to our double pendulum
+                                                                                          onds.
+problem (e.g., Atkeson & Schaal, 1997; Atkeson & Santa-
+maría, 1997; Boone, 1997a,b). Switching control is also a
+well-known approach to these and other nonlinear control                                  3. Reinforcement Learning
+problems (e.g., Spong, 1995; Spong & Praly, 1996), and
+                                                                                          Reinforcement learning consists of a collection of methods
+RL has been used in the control of the Hénon map and other
+                                                                                          for approximating solutions to stochastic optimal control
+chaotic systems (Gadaleta & Dangelmayr, 1999). How-
+                                                                                          problems (Sutton & Barto, 1998). These methods adjust
+ever, we are not aware of studies that consider the combi-
+                                                                                          a closed-loop control rule, or policy, which is a mapping
+nation of RL with switching control that we propose here.
+                                                                                          from system states to control actions. Usually formulated
+                                                                                          for discrete-time systems with an immediate reward rt  1
+2. Double Pendulum                                                                        being delivered to the learning system in response to the
+                                                                                          execution of control action ut in state xt , the most com-
+The double pendulum has two links, one attached at the end
+                                                                                          monly studied objective is to maximize for each time step t
+of the other. At the base of each link is a motor with limited
+                                                                                          the expected discounted return defined to be the discounted
+power (Figure 1).
+                                                                                          sum of rewards over future time steps:
+The system’s equations of motion are:
+                                                                                                                     ∞
+            
+θ̈1             s1  m1  m2 sin2  θ1  θ2 
+                                                               1
+                                                                                                                    ∑ γk rt  k  1 
+                                                                                                                    k 0
+                          s1 m2 θ̇12 sin  θ1  θ2  cos  θ1  θ2 
+                                                                                          where γ , 0  γ  1 is a discount factor.
+                         m2 s2 θ̇22 sin  θ1  θ2  gm2 sin θ2 cos  θ1  θ2 
+                                                                                          In this study, we use the RL algorithm known as Sarsa(λ )
+                         g  m1  m2  sin θ1  τ1                                      (Rummery, 1995; Sutton & Barto, 1998) with replacing
+                                                                                          eligibility traces (Singh & Sutton, 1996). This algorithm
+and
+                                                                                          works as follows. Let Qt  x  u  denote the estimate at time
+                          1                                                               t of the value of the state-action pair  x  u  . This is an es-
+      θ̈2                             s1 θ̈1 cos  θ1  θ2  s1 θ̇12 sin  θ1  θ2 
+                          s2                                                              timate of the expected return starting from state x, execut-
+                                                    τ2                                    ing control action u, and following an optimal policy there-
+                                      g sin θ2 
+                                                    m2                                   after. At each time step, this estimate is updated for all
+state-action pairs using the update equation                                                chance of producing an acceptable solution within any rea-
+                                                                                            sonable time period. The target state—both links motion-
+                     Qt  1  x  u        Qt  x  u  αδt et  x  u                 less upwards—is a repelling state. For a simple RL system
+                                                                                            to get close to this state at all would be extremely unlikely.
+where δt is the temporal difference error at step t:                                        The learning time for such a RL system would be so long
+                                                                                            that we could say that the task is effectively unlearnable by
+                     rt  1  γ Qt  xt  1  ut  1   Qt  xt  ut  
+                                                                                            such a system.
+and et  s  u  is the value of the eligibility trace for state-
+action pair  x  u  at time t, and α is a positive step-size pa-                          4. A Local Controller
+rameter. The eligibility trace is updated for all state-action
+pairs  s  u  as follows:                                                                 Following the derivation method in Vincent and Grantham
+                                                                                            (1997) pp. 91–114 and using standard LQR techniques,
+                                 1                       if x xt and u               ut ;   we obtained a saturating LQR control rule for the dou-
+      et  x  u 
+                                 γλ et 1  x  u        otherwise                         ble pendulum linearized about the target state. To obtain
+                                                                                            this control rule, we first found the closed-loop control rule
+where λ , 0  λ  1, is the trace-decay parameter.                                          u u  x  that minimizes, for the linearized system, the fol-
+The most up-to-date value estimates of the state-action                                     lowing expression:
+pairs containing the currently observed state xt are used to
+determine the control action the learning system takes at                                                     J            ∞ 
+                                                                                                                                  x      x̄ T  x  x̄ uT u dt                    (1)
+                                                                                                                        0
+time step t. Specifically,
+                                                                                            where x̄ is the target state. These controls are then restricted
+                           ut
+                                                 
+                                                     
+                                                            
+                                       argmax Qt  x  u  ηt  
+                                             u
+                                                                                            to lie in the appropriate region of control space. Specifi-
+                                                                                            cally, our saturating LQR control rule for the double pen-
+where, for the double pendulum, ηt  is a random number                                     dulum is given by
+drawn uniformly from the interval  0  00005  0  00005 .                                   τ1                 19  6243 8  2425                       19  6666           2  4341
+                                                                                                                                                                        
+The addition of this small noise term produces some ex-
+ploratory behavior, especially at the beginning of learning
+                                                                                               τ2                19  6666 3  4245
+                                                                                                                  θ1  π
+                                                                                                                                                      19  6243           5  8586
+when the value estimates are nearly equal. In our experi-
+ments, we set α 0  1, γ 0  98, and λ 0  99.                                                                   θ̇1
+                                                                                                                  θ1  θ2           
+In applying Sarsa(λ ) to the double pendulum, we let the                                                            θ̇2
+learning algorithm select from a set of nine control actions
+consisting of the torque pairs  τ1  τ2  , where τi 8  5 or 0                                                                         
+                                                                                            provided that τi  8  5, i  1  2 ; otherwise, if τi                                  85   
+       
+for i  1  2 . Every 20 time steps of the double pendulum
+simulation, the learning system selected an action (a pair
+                                                                                            then τi 8  5, and if τi   8  5 then τi  8  5.
+                                                                                            This control rule is guaranteed to bring the system to the
+of torques) and held it constant for 20 time steps. Thus, the
+                                                                                            target state and stabilize it there from any state within its
+time step for learning corresponded to 0.02 sec, whereas
+                                                                                            controllable set. Characterizing the actual controllable set
+the pendulum simulation time step was 0.001 sec. We used
+                                                                                            is a difficult problem for this system, but there are several
+a simple rectangular aggregation method to represent the
+                                                                                            ways to approximate it. We followed Vincent, Schmitt and
+estimated values of the state-action pairs. For each of the
+                                                                                            Vincent (1994) and used as an estimate of the controllable
+nine actions, we created a table with 2,432 entries. Each
+                                                                                            set the region in which the angles of both links are less than
+entry was the value associated with the corresponding ac-
+                                                                                            0  75 radians away from the target state (i.e., away from π
+tion and a rectangular region of state space determined by
+                                                                                            radians). In the chaotic control algorithm the local con-
+                                 
+the following non-overlapping intervals: for each of θ1 and
+                                                                                            troller is turned on whenever both link angles are within
+                           
+θ2 : 0, 0  6, 2  4, π radians; and for each of θ̇1 and θ̇2 :
+0, 0  25, 0  5, ∞ radians per second.
+                                                                                            0.75 radians of π .
+
+One might attempt a simple, pure RL approach to this prob-                                  5. The Chaotic Control Algorithm
+lem. For example, one could define the reward rt to be  1
+for each time step in which the state of the double pen-                                    As mentioned above, the chaotic control algorithm relies on
+dulum is not within some small region of the target state,                                  inducing chaotic behavior that causes the system to enter
+and set rt 0 within this region. This would set up the                                      the estimated controllable set of the local controller. When
+RL system to attempt to learn to drive the system to this                                   this is detected, the local controller is turned on to stabi-
+target region in the minimum number of time steps and                                       lize the system about the target state. We induced chaotic
+keep it within that region. This approach has almost no                                     behavior in the double pendulum system by driving the it
+with the following open-loop control signal:                         Table 1 describes the main points in the algorithm for this
+                                                                     way of combining the local controller with RL. It describes
+       τ1   8  5 cos  1  5 t    and τ2   8  5 cos  0  7 t    what happens during each learning trial, which begins with
+where t is the time in seconds. Of several open-loop con-            the double pendulum in its initial state (both links hanging
+trollers with which we experimented, this one is the fastest         motionless downwards) and ends when the target state is
+on average to cause the system to enter the estimated con-           reached (at which we know the local controller can stabi-
+trollable set of the local controller described in Section 4.        lize the system). A learning run begins with initialization of
+This open-loop control signal is turned off when the local           the state-action value function, Q, and the eligibility func-
+controller is turned on whenever the system enters the es-           tion, e, to zero, and consists of a large number of learning
+timated controllable set. However, because there may be              trials. We adopted the approach commonly used in RL of
+states in the estimated controllable set that are not in the         rewarding the system with a  1 on each time step until a
+actual controllable set, we let the open-loop controller take        goal state is reached (in this case, until the estimated con-
+over again if the system leaves the estimated controllable           trollable set is reached) to encourage the system learn to
+set.                                                                 reach the goal in the minimum number of time steps.
+
+In our experiments with a number of different open-loop              Table 1. The main points in the combination of the RL controller
+controllers, we found that the number of time steps it takes         and the local controller.
+
+        
+the chaotic control algorithm to stabilize the system is
+1,651 ( 102) on average for a good open-loop controller,               1.    The RL controller generates a control action and
+and up to 3,000 for a less good one. We used the fastest we                  updates Q and e.
+found for further experiments. The averages where mea-                 2.    If the system has not entered the estimated
+sured over 50 runs.                                                          controllable set, the RL controller receives a
+                                                                             reward of  1. Jump to 1.
+6. Combining the Local Controller and RL                              3a.    Otherwise the system has entered the estimated
+                                                                             controllable set, and the local controller takes
+First we combined the local controller and the RL con-                       over. The RL controller receives a reward of 1.
+troller by letting the RL controller take over the role of            3b.    The local controller generates the next action.
+the open-loop controller in the chaotic control algorithm: if         3c.    If the system exits from estimated controllable
+the RL controller drives the double pendulum into the es-                    set, the RL controller receives a reward of  2.
+timated controllable set, the local controller takes over. If                Jump to 1.
+the local controller makes the system leave the controllable          3d.    If the system reached the target state, the trial
+set, the RL system regains control.                                          terminates.
+How should reward signals be supplied to the RL controller            3e.    Otherwise jump to 3b.
+to make this scheme work? If we just reward it for getting
+the double pendulum into the estimated controllable set,
+then it will be rewarded even if it drives the system to a
+                                                                     Figure 2 shows the learning curve for the RL controller
+state in the estimated controllable set that is not in the ac-
+                                                                     combined as described above with the local controller. The
+tual controllable set. In this case, the local controller will
+                                                                     number of time steps per trial is the total number includ-
+not be able to stabilize the system so that the desired out-
+                                                                     ing the those during which control is provided by the local
+come will not be achieved. The method we found to work
+                                                                     controller.
+well is to reward the RL controller when the state enters the
+estimated controllable set, and to punish it slightly more if        These results show that this way of combining the RL con-
+it has to regain control from the local controller (i.e., if the     troller with the local controller works very well. From Fig-
+double pendulum does not stabilize and the RL controller             ure 2 we can see that the RL controller combined in this
+has to take control again). Additionally, when the RL con-           way with the local controller achieved on average much
+troller is not in control, its learning algorithm is shut off        faster stabilization times—less than 250 time steps—than
+as well. This means that the RL controller experiences the           the 1,651 time steps we achieved for the best chaotic con-
+time interval during which the local controller is engaged as        trol algorithm. An especially interesting result is that the
+if it were a single time step. It may seem a little strange that     RL controller learns to avoid states in the estimated con-
+we punish the RL controller for another controller’s failure,        trollable set that are not in the actual controllable set of
+but the RL controller is the only adapting component, and            the local controller. Figure 3 shows the number of times
+therefore the only part that has a chance of avoiding punish-        the double pendulum entered the estimated controllable set
+ment by placing the system into states that are in the actual        but the local controller was later turned off because it could
+controllable set.                                                    not actually stabilize the system. From the start of learning,
+                               4000                                                to adjust the relative contribution of each controller. At the
+                               3500                                                start of each learning run, control choices were due entirely
+                                                                                   to the open-loop control rule, while the RL controller con-
+                               3000
+            Time steps/trial
+
+
+                                                                                   troller learned as if these were its own decisions. As each
+                               2500                                                learning run proceeded, we altered the coefficient so that
+                               2000                                                an increasing proportion of the control was due to the RL
+                               1500                                                controller’s choices.
+                               1000                                                We experimented with several methods for decaying the in-
+                                500                                                fluence of the open-loop controller. Our best results were
+                                  0                                                obtained with a linear and an exponential decay. Specifi-
+                                      0   2000   4000   6000    8000 10000 12000   cally, for the linear method
+                                                                                                                                     
+                                                        Trial
+Figure 2. Learning curve for a RL controller combined with the
+                                                                                                           ω               t
+                                                                                                                  min 1  1000
+local controller. Average of 100 runs.                                             and the control action is:
+                                 3                                                                  τi    ωτiRL     1       ω  τiopen-loop
+
+                                                                                           1 2  . For the exponential decay
+ controllable area per second
+  Number of entries to false
+
+
+
+
+                                2.5                                                for i      
+                                                                                                                                 t  500
+                                 2                                                                 ω     min 1  exp               200
+                                1.5
+                                                                                   and
+                                 1
+                                                                                                    τi     1   ω  τiRL  ωτiopen-loop
+                                0.5
+                                                                                   for i  1 2  , where t is the trial number in a learning run.
+                                                                                               
+                                 0                                                 Figure 4 shows our best results averaged over 100 runs. At
+                                      0   10000 20000 30000 40000 50000 60000
+                                                     Seconds                       the start of each run, the control actions were due entirely to
+Figure 3. The RL controller learns to avoid states in the estimated
+                                                                                   the open-loop controller. As the number of trials increases,
+controllable set that are not in the actual controllable. One second               the RL controller’s actions contribute an increasing propor-
+consists of 50 time steps. Average of 100 runs.                                    tion. Comparing Figure 4 with Figure 2, one sees that both
+                                                                                   methods for phasing in RL eliminate the very long trials at
+                                                                                   the beginning of learning, but they add more area under the
+this number increases as the RL controller learns to get the                       learning curve. In total, the result is a much larger number
+double pendulum into the estimated controllable set, and                           of time steps before a good level of performance is reached
+then it decreases as the RL controller learns which states in                      than achieved using RL alone outside of the estimated con-
+this set work and which should be avoided. This improve-                           trollable set.
+ment is caused by the RL controller being punished for the
+local controller’s failure to stabilize the system.                                8. Improving over the Local Controller in
+                                                                                      terms of Time to Target
+7. Combining the Chaotic Control Algorithm
+   with Reinforcement Learning                                                     The local controller is not a minimum-time controller (it
+                                                                                   minimizes a measure that combines distance from the tar-
+We also experimented with combining the RL controller                              get and the motor force needed). Therefore theoretically it
+with the chaotic control algorithm, that is, with combining                        should be possible for the RL controller to do better than
+RL with the open-loop controller described in Section 4                            the local controller in terms of the time taken to reach the
+that induces chaotic behavior, as well as with the local con-                      target state. In terms of the performance level eventually
+troller. Here the idea is to let the chaotic behavior provide                      achievable, it might be better to use a smaller estimated
+the exploratory behavior from which the RL controller can                          controllable set than a larger one, since this would decrease
+learn. One way to do this is to run the RL controller at the                       the region in which the non-minimum-time local controller
+same time as the open-loop controller and let both of their                        would operate. To study this possibility, we experimented
+control decisions determine the actual control action sent to                      with decreasing the estimated controllable set during learn-
+the double pendulum. We let the control action be a convex                         ing, and then compared the local controller’s original per-
+linear combination of the control choices of the chaotic and                       formance with that of this new combination that has more
+RL controllers, with the coefficient varying during learning                       freedom of action near the target state.
+                            4000                                                                                4000
+                            3500                                                                                3500
+                            3000                                                                                3000
+         Time steps/trial
+
+
+
+
+                                                                                             Time steps/trial
+                            2500                                                                                2500
+                            2000                                                                                2000
+                            1500                                                                                1500
+                            1000                                                                                1000
+                             500                                                                                500
+                                 0                                                                                 0
+                                     0     2000       4000            6000    8000 10000 12000                         0   2000   4000   6000    8000 10000 12000
+                                                                      Trial                                                              Trial
+Figure 4. Learning curves for combinations of the chaotic and RL controllers for the double pendulum. For the left graph, the weighting
+of the chaotic controller decreases linearly, and for the right graph it decreases exponentially. Both graphs are averages of 100 runs.
+
+
+Specifically, we used the combined RL and local con-                                                    We implemented Vincent’s (1997b) saturating LQR con-
+trollers as described in Section 6 for the first 12,000 trials,                                         trol rule to stabilize the system about x̄. A one-dimensional
+activating the local controller if both links of the double                                             control signal, u  t  , was added to the equation for x1 , and
+pendulum got within 0  75 radians from the target state.1                                              the control rule was derived from a local linearization of
+We decreased this activation angle during trials 12,000 to                                              the system about x̄ in a manner analogous to that described
+24,000 linearly from 0  75 to 0  01 radians, at which setting                                         above for the double  pendulum. The controls were re-
+the RL controller was allowed to learn for an additional                                                stricted to a interval  um  um  . We used um 0  1. To
+12,000 trials.                                                                                          investigate the ability of RL to learn to avoid subregions
+                                                                                                        of an estimated controllable set, we purposefully used an
+After the first 12,000 trials the average number of time
+                                                                                                        overly-large estimate of the controllable set given by a cir-
+steps from the time that the 0  75 radian criterion was met
+                                                                                                        cular region of radius 0.25 centered at x̄.
+ 
+for the last time until the target was reached, was 70  12
+( 0  03). This number is the local controller’s original                                               We implemented several control schemes for stabilizing the
+performance. After decreasing the estimated controllable                                                Hénon map at x̄. In all cases, we initiated trials by ran-
+set and learning for 24,000 additional trials, the number
+of time steps had dropped to 69.88 ( 0  02). These num-                                               domly selecting initial states according to a circular Gaus-
+                                                                                                        sian
+                                                                                                        
+                                                                                                                distribution with standard deviation 0.1 centered at
+                                                                                                                          T
+bers are based on 100 runs and trials 11,900–12,000 and                                                    0   2  0  15 . Trials ended when the state entered a tar-
+35,900–36,000. This improvement is not very large, but                                                  get region of radius 0.025 about x̄ or when it exited the
+it shows that the RL controller can learn a control rule that                                           region  1  5  x1  1  5 and  0  4  x2  0  4 (Figure 7).
+can improve on a carefully hand-crafted system-specific so-                                             We called these latter trials ‘failures’ (although it is pos-
+lution.                                                                                                 sible that some of these trials, if continued long enough,
+                                                                                                        would have re-entered the region of interest). The control
+9. Hénon Map                                                                                            schemes were:
+
+To further explore some of the observations described                                                   LQR: global use of the saturating LQR controller. Al-
+above, we followed Vincent(1997b) and conducted addi-                                                      though this controller cannot stabilize the system from
+tional experiments using the Hénon map (Hénon, 1976),                                                      arbitrary starting states even with no constraints on the
+one of the simplest systems to exhibit a chaotic attractor.                                                control magnitude (Vincent, 1997b), its performance
+This system has a two-dimensional state space which al-                                                    provides a useful baseline.
+lowed us to more easily visualize the results of various con-
+                                                                                                        Chaos+LQR: saturating LQR control within the esti-
+trol methods. It is given by
+                                                                                                           mated controllable set, and no control (u 0) outside
+                            x1  t  1                  1  4x21  t  x2  t  1                    of this set (the chaotic control algorithm of Vincent et
+                                                                                                           al., 1994).
+                            x2  t  1           0  3x1  t 
+                                                                                                        RL: global use of RL. We used Sarsa(0) with a reward
+and
+
+        is known to have an unstable fixed point x̄                                                         of  1 on each time step until a trial ended, with an
+  0  6314  0  1894 T .                                                                                  additional reward of  1000 if the trial was a failure.
+     1 We used a finer quantization of the state space for this experi-                                     The actions were  um , 0, or um , so that the extreme
+ment than that described in Section 3. The quantization thresholds                                          values coincided with LQR’s saturated controls. The
+for θ1 and θ2 were 0, 0 6, 2 4, 2 8, π radians.
+                                                                
+     state space was represented by a lookup table aggre-                                    25
+     gating states into rectangular regions determined by
+     a 50 50 grid over the region  1  5  x1  1  5 and                                   20                                                   chaos+LQR
+
+      0  4  x2  0  4. We set α   1, a value determined
+
+
+
+
+                                                                  Time steps/trial
+     by experiment to work well for this problem when RL                                     15
+     was combined with the local controller. We also set                                                                                          LQR
+     γ 1 since the trials were of finite duration, and we                                    10
+     did not use random exploration, relying instead on the                                                                                       RL
+     system’s chaotic behavior. Note that global RL does
+                                                                                                       5                                          RL+LQR
+     not necessarily stabilize the system at x̄.
+
+RL+LQR: saturating LQR within the estimated control-                                                   0
+                                                                                                            0        500    1000           1500   2000     2500
+   lable set and Sarsa(0) outside of it (implemented as
+                                                                                                                                   Trial
+   for global RL). Additional rewards were determined
+   according to the scheme given in Table 1.                     Figure 5. Learning curves for combinations of the chaotic and RL
+                                                                 controllers for the Hénon map. Curves are averages of 10 runs.
+
+Figure 5 gives performance or learning curves for these
+                                                                                                            40
+
+
+
+
+                                                                  Number of entries to false controllable
+controllers. Significant improvement is apparent for the RL
+
+                                                      
+controllers, especially for RL+LQR. Hitting the small tar-
+
+                                                      
+get region with chaos alone took on average 238 ( 8  83)                                                   30
+
+
+                                                                          area per 100 trials
+steps; RL+LQR learned to take on average 6.1 ( 0  06)
+steps. Not shown is the decrease with learning in the num-
+                                                          
+ber of failure trials (e.g., from an average of 32.5 ( 1  8)                                               20
+
+         
+over 10 runs of trials 1–100 of RL+LQR, to an average
+of 1.0 (  31) over 10 runs of trials 4900-5000). Fig-
+                                                                                                            10
+ure 6 shows that, as in the double pendulum experiments,
+RL+LQR learns to reduce the frequency with which tra-
+jectories reach states in the estimated controllable set that                                               0
+are not in the actual controllable set. Figure 7 shows the                                                       0    500   1000           1500   2000     2500
+policy learned by RL+LQR. The shaded squares are those                                                                             Trial
+visited during learning, and their grey levels code the action   Figure 6. The controller RL+LQR learns to avoid states in the es-
+selected by the learned control rule. Within the estimated       timated controllable set that are not in the actual controllable set.
+controllable set only the LQR actions are selected. The          The curve is an average of 10 runs.
+black squares outside of the estimated controllable set are
+those in which the learned control rule’s actions happened
+                                                                 A second result that is somewhat more surprising is that
+to coincide with those that the saturating LQR controller
+                                                                 letting induced chaotic behavior of the double pendulum
+would have generated in those states. This allows one to
+                                                                 guide the exploratory behavior of the RL controller can re-
+see how the learned control rule differs from the global ap-
+                                                                 duce the length of initial learning trials, but does not nec-
+plication of the saturating LQR rule.
+                                                                 essarily reduce the total time needed to learn a good global
+                                                                 control rule. One possible explanation is that the RL con-
+10. Discussion and Conclusion                                    troller is learning to compensate for the chaotic component
+                                                                 of the control action and has to continue changing its pol-
+The studies here were inspired by the chaotic control al-
+                                                                 icy as the weight of the chaotic component decreases. Of
+gorithm of Vincent, Schmitt, and Vincent (1994), which
+                                                                 course, we experimented with just a few methods for in-
+suggested that a similar combination of RL with a local
+                                                                 tegrating RL with chaotic behavior, and many others are
+controller might increase the range of applicability of RL
+                                                                 possible.
+methods. Exploring this using a simulated double pendu-
+lum and the Hénon map, we observed the following results.        A third result—and perhaps the most interesting—was ob-
+First, using an RL controller alone until control shifted to     served with both the double pendulum and Hénon map.
+the local controller was able, after leaning, to achieve sta-    The RL controller learned to compensate for our over-
+bilization significantly faster than could be achieved by the    estimation of the local controller’s controllable set. We
+best chaotic control algorithm we tried. This is not a sur-      observed that the RL controller learned to avoid driving
+prising result because the chaotic control algorithm does        the system to states in the estimated controllable set from
+not improve its performance through learning.                    which the local controller could not actually stabilize the
+                                                                 RL+LQR
+      0.40                                                                   1054) and the National Science Foundation under Grant
+                                                                             No. ECS-9980062. Any opinions, findings, and conclu-
+                                                                             sions or recommendations expressed in this material are
+                                                                             those of the authors and do not necessarily reflect the views
+      0.20                -0.10                                              of the National Science Foundation.
+                           0
+                          +0.10
+                           LQR                                               References
+     -0.00                                                                   Atkeson, C. G. and Santamaria, J. C. (1997). A comparison of di-
+ Y
+
+
+
+
+                                                                               rect and model-based reinforcement learning. In International
+                                                                               Conference on Robotics and Automation, pages 3557–3564.
+                                                                             Atkeson, C. G. and Schaal, S. (1997). Robot learning from
+     -0.20                                                                     demonstration. In Fisher, D. H., editor, Machine Learning:
+                                                                               Proceedings of the Fourteenth International Conference, pages
+                                                                               12–20. Morgan Kaufmann.
+                                                                             Boone, G. (1997a). Efficient reinforcement learning: Model-
+     -0.40                                                                     based acrobot control. In International Conference on Robotics
+         -1.50                -0.75   0.00            0.75            1.50     and Automation, pages 229–234.
+                                       X
+                                                                             Boone, G. (1997b). Minimum-time control of the acrobot. In
+Figure 7. The Hénon state space. The estimated controllable set is
+                                                                               International Conference on Robotics and Automation, pages
+shown as the large ellipse centered on x̄ 0 6314 0 1894 T . The
+                                              
+
+
+
+
+                                                               
+
+
+
+
+                                                                               3281–3287.
+small ellipse is 1 standard deviation of the initial state distribution
+from 0 2 0 15 T . Grey levels code the control rule learned by               Gadaleta, S. and Dangelmayr, G. (1999). Optimal chaos control
+         
+
+
+
+
+                       
+
+
+
+
+RL+LQR.                                                                        through reinforcement learning. Chaos, 9:775–788.
+                                                                             Hénon, M. (1976). A two-dimensional map with a strange attrac-
+                                                                               tor. Communications of Mathematical Physics, 50:69.
+system. This is important because the most difficult aspect
+of the chaotic control algorithm, and our adaptation of it, is               Ogata, K. (1987). Discrete-Time Control Systems. Prentice Hall,
+                                                                               Englewood Cliffs.
+the accurate estimation of the local controller’s controllable
+set. Our results suggest that it may be a good strategy to                   Rummery, G. A. (1995). Problem Solving with Reinforcement
+make a fairly coarse approximation of the controllable set                     Learning. PhD thesis, Cambridge University Engineering De-
+and let learning adjust for its inaccuracies. Further research                 partment.
+is needed to determine how learning time changes with in-                    Singh, S. P. and Sutton, R. S. (1996). Reinforcement learning with
+creasingly large estimates of the controllable set. Finally,                    replacing eligibility traces. Machine Learning, 22:123–158.
+our observations from successively shrinking the estimated                   Spong, M. W. (1995). The swing up control problem for the ac-
+controllable set while learning suggest that this might be                     robot. IEEE Control Systems Magazine, 15:49–55.
+a good method for compensating for sub-optimal perfor-
+mance of the local controller. But here also further research                Spong, M. W. and Praly, L. (1997). Control of underactuated
+                                                                               mechanical systems using switching and saturation. In Morse,
+is needed to determine if substantial improvements can be                      A. S., editor, Control Using Logic Based Switching, pages 162–
+obtained in this way.                                                          172. London: Springer-Verlag. Lecture Notes in Control and
+                                                                               Information Sciences 222.
+Overall, these results provide additional evidence that con-
+ventional control methodology provides a rich avenue for                     Sutton, R. S. and Barto, A. G. (1998). Introduction to Reinforce-
+injecting prior knowledge into RL systems and that RL can                      ment Learning. MIT Press/Bradford Books.
+help improve the utility of conventional control methods                     Vincent, T. L. (1997a). Control using chaos. IEEE control Sys-
+when extended to complex nonlinear control problems.                           tems, pages 65–76.
+                                                                             Vincent, T. L. (1997b). Controllable targets near a chaotic at-
+Acknowledgements                                                               tractor. In Judd, K., Mees, A., Teo, K. L., and Vincent, T. L.,
+                                                                               editors, Control and Chaos, pages 260–276. Birkhauser.
+We would like to thank Adelle Coster and Preben Al-
+                                                                             Vincent, T. L. and Grantham, W. J. (1997). Nonlinear and Opti-
+strøm for comments and interesting discussions, especially                     mal Control Systems. John Wiley & Son Inc.
+about reinforcement learning interacting with constraints.
+We would also like to thank the anonymous reviewers for                      Vincent, T. L., Schmitt, T. J., and Vincent, T. L. (1994). A chaotic
+their constructive comments and pointers to relevant liter-                    controller for the double pendulum. In Mechanics and Control:
+                                                                               Proceedings of the 5th Workshop on Control Mechanics, pages
+ature. This project was funded by the Air Force Office of                      257–273.
+Scientific Research, Bolling AFB (AFOSR F49620-96-1-
+

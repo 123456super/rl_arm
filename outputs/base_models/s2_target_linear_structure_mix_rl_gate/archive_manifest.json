@@ -1,0 +1,32 @@
+{
+  "status": "current_official_baseline",
+  "package": "outputs/base_models/s2_target_linear_structure_mix_rl_gate",
+  "source_motion": "outputs/ppo/s2_target_linear_fused_fast_pipeline_20261208_144233/residual/checkpoints/step_54931584.pt",
+  "source_motion_sha256": "e6286a42e54fd11719f49606dce4355e4368dd101da3d1853b61b100fc57e5a5",
+  "source_gate": "outputs/ppo/s2_target_linear_fused_fast_pipeline_20261208_144233/gate/checkpoints/step_3000000.pt",
+  "source_gate_sha256": "3d66d54b354bac4e5037e91a2e853bf0830f21d71bef6c4f9e86626d9f18fe79",
+  "archived_motion_sha256": "d106bdb91604862010f0ef17501834ac7d65a2db417f221b1a655c50e56edf83",
+  "archived_gate_sha256": "2617f8976841535ca21f4fcf76daa636d01f0a40d350a9d638ba32700f8e7e43",
+  "network_parameters_verified_bitwise_equal": true,
+  "frozen_base_verified_unchanged": true,
+  "gate_binding": "Only policy_sha256 rebound to compact motion artifact; all other contract fields unchanged.",
+  "scene_reference_purpose": "Required frozen STATIC route generator; not the active deployed policy or gate.",
+  "scene_reference_files": {
+    "motion_policy.pt": "7faa51c742851841866023dc047bb5b2e08c05df40d38d463861cc7ae9ba1737",
+    "rl_gate.pt": "6b51d73ac1bea44411ad590607578cf75fae6df1c2e48d45300d9a5e781bbdbe"
+  },
+  "preserved_existing_files": {
+    "s0_base_direct29_scaled_cb31_10deg_kp3_h100/results_summary.csv": "7f4bbd5cecec48616e4f38ea7f318945817bb5aca081b63b844f1ac75abf70fa",
+    "s0_base_direct29_scaled_cb31_10deg_kp3_h100/s0_base.pt": "6d90c72ea7507312039a37b85e01805e129b1a2c60b3028eb047458470f08098",
+    "s0_base_direct29_scaled_cb31_10deg_kp3_h100/README.md": "dfdfd33414778e5126363dd24a5b4e7c4b60aca5128114f9600d475fca6a69fe",
+    "s2_obstacle_lstm_frozen_v1/lstm_prediction_eval.json": "4f6accb2e24466deb392ae86fb2cddf7a38c8ea0a91e8a4e6b1bff69e3935da9",
+    "s2_obstacle_lstm_frozen_v1/README.md": "347619d87fc6165014c5d8f42809bb78c010c6bf3341fc6bace0550d0e780989",
+    "s2_obstacle_lstm_frozen_v1/obstacle_lstm_frozen.pt": "310005bec965897057284a7a61625bfdb33b0d5a2460fc5c3b4fa12e0b7050fd"
+  },
+  "evaluation_files_preserved_byte_for_byte": true,
+  "original_training_checkpoints_retained": true,
+  "verification": "verification.json",
+  "retired_directory": "outputs/base_models/s1_static_structure_mix_rl_gate",
+  "retired_evaluation": "old results_summary.json removed with retired directory",
+  "retired_directory_removed": true
+}

@@ -83,6 +83,21 @@ class ThesisHomotopyEnv(
         # accidentally reuse distances from another configuration.
         self._safety_clearance_cache: tuple[tuple, np.ndarray] | None = None
         self.config = config
+        self.generalization_scenes_enabled = bool(config['thesis'].get('generalization_scenes', {}).get('enabled', False))
+        self._generalization_generator = None
+        self._target_dynamic_generator = None
+        self._generalization_request = None
+        self.generalization_scene_info = {}
+        from rl_risk_sac.envs.target_scenes import validate_target_scenes
+        validate_target_scenes(config)
+        self.target_scenes_enabled = bool(config['thesis'].get('target_scenes', {}).get('enabled', False))
+        from rl_risk_sac.envs.target_dynamic_scenes import validate_target_dynamic_scenes
+        validate_target_dynamic_scenes(config)
+        self.target_dynamic_enabled = bool(config['thesis'].get('target_dynamic', {}).get('enabled', False))
+        self._target_scene_request = None
+        self._target_scene_opening = None
+        self._target_scene_previous_tcp = None
+        self._scene_reference_callback = None
         self.runtime = RuntimeConfig.from_mapping(config)
         self._plane_clearance_enabled = np.asarray(
             [spec.plane_clearance_enabled for spec in self.runtime.robot.envelopes],
@@ -250,9 +265,9 @@ class ThesisHomotopyEnv(
         dynamic_motion = thesis["dynamic_motion"]
         self.dynamic_obstacle_randomize_size = bool(dynamic_motion.get("randomize_size", False))
         self.dynamic_motion_mode = str(dynamic_motion["mode"])
-        if self.dynamic_motion_mode != "smooth_linear_oscillation":
+        if self.dynamic_motion_mode not in {"smooth_linear_oscillation", "one_way_linear"}:
             raise ValueError(
-                "dynamic_motion.mode must be smooth_linear_oscillation"
+                "unsupported dynamic_motion.mode"
             )
         dynamic_half_extents = dynamic_motion["half_extents_m"]
         self.dynamic_obstacle_half_extents = np.asarray(
@@ -354,8 +369,14 @@ class ThesisHomotopyEnv(
             self.dynamic_prediction_times = (
                 self.dynamic_predictor.horizon_times.copy()
             )
+        self.dynamic_prediction_window_start_s = float(dynamic_prediction.get('window_start_s', 0.))
+        if (not np.isfinite(self.dynamic_prediction_window_start_s)
+                or not 0 <= self.dynamic_prediction_window_start_s < self.dynamic_prediction_times[-1]
+                or (self.dynamic_prediction_window_start_s > 0 and not self.dynamic_prediction_enabled)):
+            raise ValueError('dynamic prediction window start must precede the enabled prediction horizon')
         self.blocking_obstacle_mode = bool(thesis["blocking_obstacle_mode"])
         self.mesh_clearance_diagnostics_enabled = False
+        self.training_diagnostics_mode = 'full'
         self.d_safe = float(thesis["d_safe"])
         self_collision_config = thesis["self_collision"]
         self.d_self_safe = float(self_collision_config["safe_distance_m"])
@@ -569,6 +590,7 @@ class ThesisHomotopyEnv(
         self.dynamic_history_substeps = 0
         self.dynamic_position_history: list[list[tuple[float, np.ndarray]]] = []
         self._dynamic_prediction_cache: dict[int, tuple[float, np.ndarray]] = {}
+        self._dynamic_envelope_cache: dict[int, tuple] = {}
         self.obstacle_position = np.zeros(3, dtype=np.float32)
         self.obstacle_velocity = np.zeros(3, dtype=np.float32)
         self.obstacle_half_extents = self.obstacle_half_extents_min.copy()
@@ -791,6 +813,19 @@ class ThesisHomotopyEnv(
             terminate_on_success=bool(terminate_on_success),
         )
         self._episode_obstacle_sampling_spec = None
+        if self.target_scenes_enabled and scene not in ({'none', 'static', 'hybrid'}
+                                                      if self.target_dynamic_enabled else {'none', 'static'}):
+            raise ValueError('target_scenes support static episodes only')
+        if obstacle_sampling_spec is not None and self.target_scenes_enabled:
+            from rl_risk_sac.envs.target_scenes import prepare_target_request
+            self._episode_obstacle_sampling_spec = prepare_target_request(self, obstacle_sampling_spec)
+            obstacle_sampling_spec = None
+        if obstacle_sampling_spec is not None and self.generalization_scenes_enabled:
+            from rl_risk_sac.envs.generalization_scenes import prepare_generalization_request
+            if scene == 'none':
+                raise ValueError('obstacle_sampling_spec requires obstacles')
+            self._episode_obstacle_sampling_spec = prepare_generalization_request(self, obstacle_sampling_spec)
+            obstacle_sampling_spec = None
         if obstacle_sampling_spec is not None:
             if scene not in {"static", "hybrid"} or not self.blocking_obstacle_mode:
                 raise ValueError("obstacle_sampling_spec requires a blocking static/hybrid scene")
@@ -875,9 +910,16 @@ class ThesisHomotopyEnv(
         self._requested_physical_layout_plan = ()
         self._requested_shape_plan = None
         self._episode_shape_sampling_mode = "configured_shapes"
+        self.generalization_scene_info = {}
+        self._generalization_request = None
+        self._target_scene_request = None
+        self._target_scene_opening = None
+        self._target_scene_previous_tcp = None
         if (
             self.contract.scene in {"static", "hybrid"}
             and self.blocking_obstacle_mode
+            and not self.generalization_scenes_enabled
+            and not self.target_scenes_enabled
         ):
             spec = self._episode_obstacle_sampling_spec
             self._requested_obstacle_layout = (
@@ -914,7 +956,9 @@ class ThesisHomotopyEnv(
                     self._requested_shape_plan, self._episode_shape_sampling_mode = draw_training_shape_plan(
                         self._requested_static_obstacle_count, self.static_obstacle_shape_probabilities,
                         self.rng, self.static_obstacle_box_episode_probability)
-        if self.dynamic_obstacle_spacing == "synchronized" and self.contract.scene in {"dynamic", "hybrid"}:
+        if (not self.generalization_scenes_enabled and not self.target_scenes_enabled
+                and self.dynamic_obstacle_spacing == "synchronized"
+                and self.contract.scene in {"dynamic", "hybrid"}):
             # Fix shape labels before goal rejection so difficult shapes cannot
             # disappear from mixed cohorts when an initial scene is infeasible.
             spec = self._episode_obstacle_sampling_spec
@@ -935,6 +979,20 @@ class ThesisHomotopyEnv(
         if sampling_spec is not None and self._requested_shape_plan is not None:
             sampling_spec.update(shape_plan=self._requested_shape_plan,
                                  shape_sampling_mode=self._episode_shape_sampling_mode)
+        if self.generalization_scenes_enabled and self.contract.scene != 'none':
+            from rl_risk_sac.envs.generalization_scenes import prepare_generalization_request
+            sampling_spec = prepare_generalization_request(self, self._episode_obstacle_sampling_spec)
+            self._generalization_request = sampling_spec
+            self._requested_obstacle_layout = sampling_spec['layout']
+            self._requested_static_obstacle_count = sampling_spec['static_obstacle_count']
+            self._requested_physical_layout_plan = sampling_spec['physical_layout_plan']
+            self._requested_shape_plan = sampling_spec['shape_plan']
+            self._episode_shape_sampling_mode = sampling_spec['shape_sampling_mode']
+        if self.target_scenes_enabled and self.contract.scene != 'none':
+            from rl_risk_sac.envs.target_scenes import prepare_target_request
+            sampling_spec = prepare_target_request(self, self._episode_obstacle_sampling_spec)
+            self._target_scene_request = sampling_spec
+            self._episode_shape_sampling_mode = sampling_spec['shape_sampling_mode']
         scene_attempt_limit = (
             1 if self._evaluation_forced_goal is not None
             else self.scene_sample_max_attempts
@@ -1029,6 +1087,7 @@ class ThesisHomotopyEnv(
             info["obstacle_sampling_spec"] = sampling_spec
         info.update(self._geometry_info(geometry))
         info.update(self._self_geometry_info(self_geometry))
+        self._mark_training_diagnostics(info)
         if self.dynamic_composition_pairing and self.contract.scene == "dynamic":
             import hashlib
             digest = hashlib.sha256("|".join(self.obstacle_kinds).encode())
@@ -1155,17 +1214,29 @@ class ThesisHomotopyEnv(
         here: this function also queries an independent counterfactual pose.
         """
         obbs = getattr(self, '_process_envelope_obbs', None)
+        if isinstance(obbs, p.PreparedMovingEnvelopeObbs):
+            tokens = getattr(self, '_process_dynamic_tokens', None)
+            if tokens is not None:
+                current = tuple(self.dynamic_position_history[i][-1][0]
+                                for i in obbs.dynamic_indices)
+                if current != tokens:
+                    obbs.update(self._policy_query_obstacle(i) for i in obbs.dynamic_indices)
+                    self._process_dynamic_tokens = current
+                obbs = obbs.snapshot
+            else:
+                obbs = obbs.update(self._policy_query_obstacle(i) for i in obbs.dynamic_indices)
         if obbs is None:
             obbs = ([] if self.obstacle_id is None else [
                 self._policy_query_obstacle(index) for index in range(len(self.obstacle_positions))])
         external, lowest_z = p.nativeEnvelopeDistances(
             obbs, jointPositions=joint_positions, jointIndices=self.robot.joint_ids,
-            physicsClientId=self.client_id)
+            minimumOnly=True, physicsClientId=self.client_id)
         # Reduce the native matrix directly. Avoid building/stacking a list of
         # tiny rows on every physical substep; the result is still owned and
         # float32, with the same NaN/plane-mask semantics as the full query.
-        distances = (np.min(external, axis=0) if len(external)
-                     else np.full(ENVELOPE_COUNT, np.inf, dtype=np.float32))
+        distances = (external if external.ndim == 1 else
+                     (np.min(external, axis=0) if len(external)
+                      else np.full(ENVELOPE_COUNT, np.inf, dtype=np.float32)))
         if self.mounting_plane_id is not None:
             plane = (lowest_z - self.mounting_plane_height).astype(np.float32)
             np.minimum(distances, plane, out=distances, where=self._plane_clearance_enabled)
@@ -1175,36 +1246,63 @@ class ThesisHomotopyEnv(
     def _prepared_process_envelopes(self, enabled):
         """Snapshot static OBBs once per physical action, never cache distances.
 
-        Outside this scope all queries keep checking current array contents,
-        including in-place edits. Dynamic/LSTM scenes retain that path too.
+        Dynamic OBB poses remain fresh. Mesh/contact pairing depends only on
+        topology and can be shared by static and moving scenes alike.
         """
         previous = getattr(self, '_process_envelope_obbs', None)
         previous_mesh = getattr(self, '_process_mesh_plan', None)
         previous_contacts = getattr(self, '_process_contact_plan', None)
+        previous_tokens = getattr(self, '_process_dynamic_tokens', None)
         self._process_envelope_obbs = None
+        self._process_dynamic_tokens = None
         self._process_mesh_plan = self._process_contact_plan = None
         try:
             if enabled and self.contract.scene == 'static' and not np.any(self.obstacle_dynamic_mask):
                 self._process_envelope_obbs = p.prepareEnvelopeObbs(
                     [] if self.obstacle_id is None else [
                         self._policy_query_obstacle(index) for index in range(len(self.obstacle_positions))])
-                # A visualization callback may edit topology/masks mid-action.
-                # Normal training has a fixed contract for all 96 substeps.
-                if self._visualization_input_callback is None:
-                    self._process_mesh_plan = p.prepareMappedLinkDistances(
-                        self.robot_id, self._obstacle_body_ids, self._clearance_link_id_to_slots,
-                        planeBody=self.mounting_plane_id,
-                        planeIgnoredLinks=self._mounting_plane_ignored_link_ids,
-                        planeEnabled=self._plane_clearance_enabled, physicsClientId=self.client_id)
-                    self._process_contact_plan = p.prepareCollisionFlags(
-                        self.robot_id, self._obstacle_body_ids, self._collision_link_ids,
-                        self._self_link_rank, self.mounting_plane_id,
-                        self._mounting_plane_ignored_link_ids, physicsClientId=self.client_id)
+            elif (enabled and np.any(self.obstacle_dynamic_mask)
+                  and self._visualization_input_callback is None):
+                self._process_envelope_obbs = p.prepareMovingEnvelopeObbs(
+                    [self._policy_query_obstacle(i) for i in range(len(self.obstacle_positions))],
+                    np.flatnonzero(self.obstacle_dynamic_mask))
+                # In a shifted window beyond the first prediction knot the
+                # current centre is outside the sweep. Between tracker samples
+                # its geometry is unchanged. Scope this shortcut to one action:
+                # shape/window edits, resets and branch restores cannot retain
+                # stale tokens. General mutable/visualization queries keep the
+                # content-checked path above.
+                if (getattr(self, 'dynamic_prediction_enabled', False)
+                        and self.dynamic_prediction_window_start_s
+                        >= float(self.dynamic_prediction_times[0])
+                        and self._scene_reference_callback is None
+                        and getattr(self, 'prediction_evaluation_mode', 'lstm') == 'lstm'
+                        and type(self)._predicted_obstacle_envelope
+                        is DynamicObstacleMixin._predicted_obstacle_envelope
+                        and type(self)._predicted_obstacle_positions
+                        is DynamicObstacleMixin._predicted_obstacle_positions):
+                    self._process_dynamic_tokens = tuple(
+                        self.dynamic_position_history[i][-1][0]
+                        for i in self._process_envelope_obbs.dynamic_indices)
+            # A visualization callback may edit topology/masks mid-action.
+            # Ordinary static and moving scenes keep these pairings fixed;
+            # evaluating the plan still reads current MuJoCo poses/contacts.
+            if enabled and self._visualization_input_callback is None:
+                self._process_mesh_plan = p.prepareMappedLinkDistances(
+                    self.robot_id, self._obstacle_body_ids, self._clearance_link_id_to_slots,
+                    planeBody=self.mounting_plane_id,
+                    planeIgnoredLinks=self._mounting_plane_ignored_link_ids,
+                    planeEnabled=self._plane_clearance_enabled, physicsClientId=self.client_id)
+                self._process_contact_plan = p.prepareCollisionFlags(
+                    self.robot_id, self._obstacle_body_ids, self._collision_link_ids,
+                    self._self_link_rank, self.mounting_plane_id,
+                    self._mounting_plane_ignored_link_ids, physicsClientId=self.client_id)
             yield
         finally:
             self._process_envelope_obbs = previous
             self._process_mesh_plan = previous_mesh
             self._process_contact_plan = previous_contacts
+            self._process_dynamic_tokens = previous_tokens
 
     def _plane_link_clearances(self, envelopes: list[Any] | None = None) -> np.ndarray:
         """Plane distances, with safe finite padding for excluded envelopes.
@@ -1295,13 +1393,26 @@ class ThesisHomotopyEnv(
         """
         return self.step(action, _base_validation=True)
 
+    def step_reference_validation(self, action: np.ndarray):
+        """Frozen static-route execution with full policy observations.
+
+        All servo ticks and physical contact checks remain active. Training
+        reward shaping and substep diagnostics are unused by scene generation.
+        This route must never supply PPO transitions or evaluation metrics.
+        """
+        if self.contract.scene != 'static' or np.any(self.obstacle_dynamic_mask):
+            raise ValueError('reference validation requires a static scene')
+        return self.step(action, _reference_validation=True)
+
     def step(
         self,
         action: np.ndarray,
         *,
         base_clearance_changes: np.ndarray | None = None,
         _base_validation: bool = False,
+        _reference_validation: bool = False,
     ):
+        screening = _base_validation or _reference_validation
         self._safety_clearance_cache = None
         action = np.asarray(action, dtype=np.float32)
         if action.shape != (6,) or not np.isfinite(action).all():
@@ -1370,7 +1481,7 @@ class ThesisHomotopyEnv(
         swept_clearance_queries = 0
         measure_process_envelopes = bool(
             self.reward_parameters["reference_clearance_process_minimum"]
-            and not _base_validation
+            and not screening
         )
         # Include the action's initial state, then every physical substep.
         # Do not substitute MuJoCo mesh distances for observation envelopes.
@@ -1403,6 +1514,9 @@ class ThesisHomotopyEnv(
         # No joint state changes between a substep's final read and the next
         # servo tick. Keep this local; never cache across step()/state restores.
         q_current = q_before
+        # Match the old list-to-NumPy float64 conversion once per action,
+        # instead of recreating the identical force array at each servo tick.
+        servo_forces = np.asarray(self.motor_forces.tolist())
         if self.bounded_joint_motion_enabled:
             if self.motion_controller is None:
                 raise RuntimeError("bounded joint controller was not initialized")
@@ -1445,7 +1559,7 @@ class ThesisHomotopyEnv(
                             self.real_control_dt,
                         )
                         last_commanded_velocity = motion_command.velocity
-                        if not _base_validation:
+                        if not screening:
                             peak_commanded_joint_jerk = max(
                                 peak_commanded_joint_jerk,
                                 float(np.max(np.abs(motion_command.jerk))),
@@ -1470,8 +1584,8 @@ class ThesisHomotopyEnv(
                             self.robot_id,
                             self.robot.joint_ids,
                             p.VELOCITY_CONTROL,
-                            targetVelocities=motion_command.velocity.tolist(),
-                            forces=self.motor_forces.tolist(),
+                            targetVelocities=motion_command.velocity,
+                            forces=servo_forces,
                             physicsClientId=self.client_id,
                         )
                 # Move kinematic obstacles to the same physical timestamp before
@@ -1479,6 +1593,12 @@ class ThesisHomotopyEnv(
                 # afterwards would leave contact queries one 240 Hz step behind.
                 self._advance_obstacle()
                 p.stepSimulation(physicsClientId=self.client_id)
+                if self.target_scenes_enabled and self._target_scene_opening is not None:
+                    from rl_risk_sac.envs.target_scenes import update_target_entry
+                    update_target_entry(self)
+                if self._scene_reference_callback is not None:
+                    self._scene_reference_callback(
+                        self.step_count * self.control_dt + (substep_index + 1) * self.physics_dt)
                 if measure_process_envelopes:
                     substep_clearances = self._distance_only_safety_clearances()
                     process_envelope_clearances = np.minimum(
@@ -1489,7 +1609,8 @@ class ThesisHomotopyEnv(
                         np.min(substep_clearances)
                         < self.reward_parameters["reference_clearance_guard_distance"]
                     )
-                if not self.simple_reaching_mode and not _base_validation:
+                if (not self.simple_reaching_mode and not screening
+                        and self.training_diagnostics_mode == 'full'):
                     swept_safety_clearances = np.minimum(
                         swept_safety_clearances,
                         self._mesh_link_clearances(
@@ -1506,7 +1627,7 @@ class ThesisHomotopyEnv(
                 # One read supplies velocity diagnostics, joint-limit checks and
                 # the next servo tick, all at the same physical timestamp.
                 q_current, measured_velocity = self.robot.joint_state()
-                if not _base_validation:
+                if not screening:
                     measured_acceleration = (
                         measured_velocity.astype(np.float64) - last_measured_velocity
                     ) / self.physics_dt
@@ -1555,7 +1676,8 @@ class ThesisHomotopyEnv(
                 # expensive 15-pair self geometry is endpoint-only; real self
                 # contacts are still checked on every physics step below.
                 should_sample_obstacle_geometry = (
-                    not _base_validation and self.obstacle_id is not None
+                    not screening and self.obstacle_id is not None
+                    and self.training_diagnostics_mode == 'full'
                     and (substep_index + 1) < self.substeps
                     and (substep_index + 1)
                     % self.obstacle_geometry_check_interval == 0
@@ -1631,11 +1753,10 @@ class ThesisHomotopyEnv(
         )
         timeout = bool(self.step_count >= self.horizon and not terminated)
         truncated = bool(timeout)
-        if _base_validation:
+        if screening:
             # Match all predicates read by BasePathSceneValidator. Physical
             # obstacle/self/plane contacts were still checked at every substep.
             info.update({
-                "external_mesh_d_min": self._external_mesh_clearance(),
                 "obstacle_collision": raw_obstacle_collision,
                 "self_collision": raw_self_collision,
                 "environment_collision": raw_environment_collision,
@@ -1650,6 +1771,14 @@ class ThesisHomotopyEnv(
                 "controller_updates": controller_updates,
                 "success_hold_count": self.success_hold_count,
             })
+            if _base_validation:
+                info['external_mesh_d_min'] = self._external_mesh_clearance()
+            else:
+                info.update(self._contract_info())
+                info['collision'] = any_collision
+                self.previous_safety_clearances = (
+                    np.empty(0, dtype=np.float32) if endpoint_geometry is None
+                    else endpoint_geometry.distances.astype(np.float32, copy=True))
             self.previous_rho_position = next_rho_position
             self.previous_rho_orientation = next_rho_orientation
             return observation, 0.0, 0.0, terminated, truncated, info
@@ -1934,6 +2063,9 @@ class ThesisHomotopyEnv(
                 endpoint_geometry.distances, dtype=np.float32
             ).copy()
         )
+        self._mark_training_diagnostics(info)
+        if self.training_diagnostics_mode == 'minimal':
+            cost = float('nan')  # Explicitly unmeasured; this PPO uses reward only.
         return observation, reward, cost, terminated, truncated, info
 
 
@@ -2019,7 +2151,11 @@ class ThesisHomotopyEnv(
             self._safety_clearance_cache = (
                 self._safety_clearance_key(), geometry.distances.copy(),
             )
-        self_geometry = self._self_geometry()
+        self_geometry = (
+            compute_self_collision_geometry(np.empty(0), np.empty(0), [],
+                query_distance=self.self_query_distance, ttc_max=self.self_ttc_max)
+            if self.training_diagnostics_mode == 'minimal' else self._self_geometry()
+        )
         obstacle_features = None
         if obstacle_geometries and not self.simple_reaching_mode:
             if any(item.distances.shape != (ENVELOPE_COUNT,) for item in obstacle_geometries):
@@ -2116,6 +2252,10 @@ class ThesisHomotopyEnv(
                 "dynamic_prediction_mode": self.dynamic_prediction_mode,
                 "dynamic_prediction_enabled": self.dynamic_prediction_enabled,
                 "dynamic_prediction_times_s": self.dynamic_prediction_times.copy(),
+                "dynamic_prediction_window_start_s": self.dynamic_prediction_window_start_s,
+                "dynamic_envelope_times_s": (np.r_[self.dynamic_prediction_window_start_s,
+                    self.dynamic_prediction_times[self.dynamic_prediction_times > self.dynamic_prediction_window_start_s]]
+                    if self.dynamic_prediction_enabled else np.array([0.])),
                 "dynamic_tracked_velocities": np.asarray(
                     tracked_velocities, dtype=np.float32
                 ),
@@ -2249,6 +2389,7 @@ class ThesisHomotopyEnv(
         quaternion: np.ndarray | None = None,
         link_motion: dict | None = None,
         obstacle_kind: str = "box",
+        closest_points: list | None = None,
     ) -> ThesisGeometry:
         obstacle_half_extents = (
             self.obstacle_half_extents if half_extents is None else half_extents
@@ -2256,10 +2397,16 @@ class ThesisHomotopyEnv(
         obstacle_quaternion = (
             self.obstacle_quaternion if quaternion is None else quaternion
         )
-        contacts = self.robot.envelope_model.distance_query.closest_points(
+        contacts = closest_points if closest_points is not None else self.robot.envelope_model.distance_query.closest_points(
             envelopes, position, obstacle_half_extents, obstacle_quaternion,
             **({} if obstacle_kind == "box" else {"obstacle_kind": obstacle_kind})
         )
+        if self.training_diagnostics_mode == 'minimal':
+            distances = np.asarray([item[3] for item in contacts], dtype=np.float32)
+            relative = np.asarray([item[1] - item[0] for item in contacts], dtype=np.float32)
+            nearest = np.asarray(contacts[int(np.argmin(distances))][2], dtype=np.float32)
+            return ThesisGeometry(relative, distances, nearest.copy(), np.zeros(ENVELOPE_COUNT),
+                np.zeros(ENVELOPE_COUNT), np.zeros(ENVELOPE_COUNT), 0., float(np.min(distances)))
         return compute_thesis_geometry(
             envelopes,
             position,
@@ -2294,8 +2441,11 @@ class ThesisHomotopyEnv(
             return []
         envelopes = self.robot.envelopes()
         # Link state is shared by all obstacles at one policy timestamp.
-        link_motion = self._envelope_link_motion(envelopes)
+        link_motion = (self._envelope_link_motion(envelopes)
+                       if self.training_diagnostics_mode == 'full' else None)
         geometries: list[ThesisGeometry] = []
+        obstacles = []
+        velocities = []
         for obstacle_index, (
             position,
             velocity,
@@ -2316,6 +2466,11 @@ class ThesisHomotopyEnv(
                     obstacle_index
                 )
                 velocity = self._tracked_obstacle_velocity(obstacle_index)
+            obstacles.append((position, half_extents, quaternion, self._policy_obstacle_kind(obstacle_index)))
+            velocities.append(velocity)
+        contact_rows = self.robot.envelope_model.distance_query.closest_points_many(envelopes, obstacles)
+        for (position, half_extents, quaternion, kind), velocity, contacts in zip(
+                obstacles, velocities, contact_rows, strict=True):
             geometries.append(self._obstacle_geometry_for(
                 envelopes,
                 position,
@@ -2323,7 +2478,8 @@ class ThesisHomotopyEnv(
                 half_extents,
                 quaternion,
                 link_motion=link_motion,
-                obstacle_kind=self._policy_obstacle_kind(obstacle_index),
+                obstacle_kind=kind,
+                closest_points=contacts,
             ))
         return geometries
 
@@ -2562,6 +2718,41 @@ class ThesisHomotopyEnv(
         """Enable exact mesh clearance only during Base scene validation."""
         self.mesh_clearance_diagnostics_enabled = bool(enabled)
 
+    def set_training_diagnostics(self, mode: str) -> None:
+        """Opt-in reward-only PPO path; default evaluation stays full.
+
+        Minimal mode returns NaN for the unused handcrafted cost and None
+        for unmeasured diagnostic fields. Policy inputs, reward-envelope
+        substep distances and real obstacle/self/plane contacts remain live.
+        """
+        if mode not in {'full', 'minimal'}:
+            raise ValueError('training diagnostics must be full or minimal')
+        if mode == 'minimal' and (
+                self.simple_reaching_mode or self.reference_proximity_mode != 'clearance_margin_envelope'
+                or not self.reward_parameters['reference_clearance_process_minimum']
+                or self.reward_parameters['reference_clearance_improvement_weight'] != 0
+                or self.reward_parameters['reference_clearance_degradation_weight'] != 0):
+            raise ValueError('minimal diagnostics requires process-envelope rewards without clearance progress')
+        self.training_diagnostics_mode = mode
+
+    def _mark_training_diagnostics(self, info: dict) -> None:
+        minimal = self.training_diagnostics_mode == 'minimal'
+        info['training_diagnostics_mode'] = self.training_diagnostics_mode
+        info['risk_diagnostics_measured'] = not minimal
+        info['mesh_sweep_diagnostics_measured'] = not minimal
+        info['cost_measured'] = not minimal
+        if minimal:
+            for key in ('risk_body', 'ttc_body', 'risk_global', 'self_distance_body',
+                        'self_ttc_body', 'self_approach_body', 'self_risk_body', 'self_d_min',
+                        'self_risk_global', 'self_ttc_min', 'self_approach_max', 'self_closest_pair',
+                        'control_max_risk', 'control_self_max_risk', 'control_self_min_distance',
+                        'control_self_min_ttc', 'control_self_max_approach', 'control_self_safety_violation',
+                        'swept_clearance_body', 'swept_d_min', 'swept_clearance_minimum_m', 'cost'):
+                if key in info:
+                    info[key] = None
+            if not self.mesh_clearance_diagnostics_enabled and 'external_mesh_d_min' in info:
+                info['external_mesh_d_min'] = None
+
     def _set_joint_state(self, q: np.ndarray, qdot: np.ndarray | None = None) -> None:
         self._safety_clearance_cache = None
         velocity = np.zeros(6, dtype=np.float64) if qdot is None else np.asarray(qdot, dtype=np.float64)
@@ -2576,6 +2767,9 @@ class ThesisHomotopyEnv(
 
     def _contract_info(self) -> dict[str, Any]:
         return {
+            **self.generalization_scene_info,
+            "target_scene_entry_crossed": bool(self.generalization_scene_info.get(
+                "target_scene_entry_crossed", False)),
             "simulation_backend": "mujoco",
             "scene": self.contract.scene,
             "position_tolerance": self.position_tolerance,
@@ -2648,5 +2842,11 @@ class ThesisHomotopyEnv(
         return None
 
     def close(self) -> None:
+        if self._target_dynamic_generator is not None:
+            self._target_dynamic_generator.close()
+            self._target_dynamic_generator = None
+        if self._generalization_generator is not None:
+            self._generalization_generator.close()
+            self._generalization_generator = None
         self.robot.envelope_model.close()
         p.disconnect(self.client_id)

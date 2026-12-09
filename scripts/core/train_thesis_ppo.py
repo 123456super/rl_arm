@@ -21,7 +21,9 @@ import torch
 
 from rl_risk_sac.algorithms.thesis_ppo import PPONumericalError, ThesisPPOAgent
 from rl_risk_sac.envs.parallel_thesis_env import ParallelThesisEnvPool
+from rl_risk_sac.envs.generalization_scenes import SCENE_INFO_FIELDS, validate_scene_reference_actor
 from rl_risk_sac.envs.scene_prefetch import PrefetchedSceneValidator, validate_scene_prefetch
+from rl_risk_sac.envs.target_scene_prefetch import TargetScenePrefetch, validate_target_scene_prefetch
 from rl_risk_sac.simulation.obstacle_primitives import OBSTACLE_KINDS
 from rl_risk_sac.tasks.reference_reaching import (
     composition_saturation_penalty,
@@ -127,6 +129,7 @@ def episode_stats(info):
         0.5 * distances.sum() + 0.25 * info["orientation_error_norm"]
     )
     return {
+        **{key: info.get(key) for key in SCENE_INFO_FIELDS},
         "return": 0.0, "length": 0, "collision": False,
         "sampling_source": str(info.get("sampling_source", "random")),
         "scene_seed": info.get("scene_seed"),
@@ -159,7 +162,8 @@ def episode_stats(info):
         "composition_penalty_sum": 0.0,
         "clearance_progress_reward_sum": 0.0,
         "clearance_guard_penalty_sum": 0.0,
-        "swept_d_min": float("inf"),
+        "training_diagnostics_mode": info.get('training_diagnostics_mode', 'full'),
+        "swept_d_min": None if info.get('training_diagnostics_mode') == 'minimal' else float("inf"),
         "process_envelope_minimum_m": None,
         "endpoint_envelope_minimum_m": None,
         "process_envelope_below_margin_duration_s": 0.0,
@@ -194,6 +198,7 @@ def episode_stats(info):
 def episode_csv_fields() -> tuple[str, ...]:
     """Explicit episode-log schema; keep DictWriter's strict extra-key check."""
     return (
+        *SCENE_INFO_FIELDS,
         "episode", "step", "run_step", "scene", "sampling_source", "scene_seed", "obstacle_count",
         "dynamic_obstacle_count", "static_obstacle_count", "obstacle_layout",
         "obstacle_shapes", "shape_sampling_mode",
@@ -208,7 +213,7 @@ def episode_csv_fields() -> tuple[str, ...]:
         "max_hold", "action_abs_mean", "action_abs_max", "dense_reward_sum",
         "terminal_reward_sum", "self_collision_penalty_sum", "residual_penalty_sum",
         "composition_penalty_sum", "clearance_progress_reward_sum",
-        "clearance_guard_penalty_sum", "swept_d_min",
+        "clearance_guard_penalty_sum", "swept_d_min", "training_diagnostics_mode",
         "process_envelope_minimum_m", "endpoint_envelope_minimum_m",
         "process_envelope_below_margin_duration_s", "process_envelope_violating_decisions",
         "tcp_path_penalty_sum", "tcp_path_length_m", "joint_path_length_rad",
@@ -560,6 +565,7 @@ def main() -> None:
     config["thesis"]["blocking_obstacle_mode"] = args.stage in {"s1", "s2"}
     config["thesis"]["stage"] = args.stage
     validate_scene_prefetch(config)
+    validate_target_scene_prefetch(config)
     random.seed(args.seed); np.random.seed(args.seed); torch.manual_seed(args.seed)
     run_name = args.run_name or f"{datetime.now():%Y%m%d_%H%M%S}_{args.stage}_ppo_seed{args.seed}"
     output = ROOT / args.output_dir / run_name
@@ -603,6 +609,7 @@ def main() -> None:
         agent.initialize_from_stage_checkpoint(
             initialization_state, action_std=args.initial_action_std
         )
+    validate_scene_reference_actor(agent, config)
     if initial_global_step < 0:
         parser.error("initial global step must be non-negative")
     global_target_steps = initial_global_step + args.steps
@@ -635,6 +642,7 @@ def main() -> None:
         seeds,
         cpu_ids=cpu_ids,
         step_info_keys=(
+            'training_diagnostics_mode',
             "collision",
             "obstacle_collision",
             "self_collision",
@@ -669,6 +677,7 @@ def main() -> None:
             "goal_error_norm",
             "obstacle_count",
             "obstacle_layout",
+            "target_scene_entry_crossed",
             "joint_speed_peak_rad_s",
             "joint_acceleration_peak_rad_s2",
             "joint_jerk_peak_rad_s3",
@@ -692,6 +701,7 @@ def main() -> None:
             "route_vertical_deviation_max_m", "selected_avoidance_route",
         ),
     )
+    pool.set_training_diagnostics(config['train'].get('environment_diagnostics', 'full'))
     prefetch = None
     scene_validator = BasePathSceneValidator(pool, agent, config)
     if resume_payload is not None and "random_state" in resume_payload:
@@ -728,6 +738,9 @@ def main() -> None:
     failed = False
     rollout = {}
     kl_stop = None if agent.target_kl is None else 1.5 * agent.target_kl
+    print(f"Training diagnostics={config['train'].get('environment_diagnostics', 'full')} "
+          "(minimal: physical-mesh sweeps and handcrafted TTC/risk/cost are unmeasured; "
+          "process-envelope gaps and real contacts remain per-substep)", flush=True)
     print(f"PPO mode=reference_ppo epochs={agent.epochs} "
           f"network={type(agent).__name__} observation={agent.environment_obs_dim} actor_input={agent.actor[0].in_features} "
           f"goal_reward_scale={config['thesis']['reward'].get('reference_goal_reward_scale', 1.0)} "
@@ -769,6 +782,14 @@ def main() -> None:
     last_checkpoint_step = initial_global_step
 
     try:
+        if config['train'].get('target_scene_prefetch', {}).get('enabled', False):
+            prefetch = TargetScenePrefetch(pool, config,
+                state=None if resume_payload is None else resume_payload.get('scene_prefetch'))
+            scene_validator = prefetch
+            print(f'Target scene prefetch workers={prefetch.workers} capacity={prefetch.capacity} '
+                  f'cpu_ids={prefetch.settings["cpu_ids"]} streams={prefetch.scenes} '
+                  f'block_size={prefetch.block_size} fresh_certified_scenes=True '
+                  f'format={prefetch.FORMAT}', flush=True)
         if config['train'].get('scene_prefetch', {}).get('enabled', False):
             if resume_payload is not None and (resume_payload.get('scene_prefetch') or {}).get('format') == 2:
                 print('Migrating scene prefetch format 2: retaining saved FIFO scenes; '
@@ -890,6 +911,8 @@ def main() -> None:
                         info.get("environment_collision", False)
                     )
                     stat["joint_limit"] |= bool(info.get("joint_limit", False))
+                    if stat.get('target_scene_family') is not None:
+                        stat['target_scene_entry_crossed'] = bool(info.get('target_scene_entry_crossed', False))
                     # Preserve the old episode-success meaning (the threshold
                     # was reached at least once) now that a hit no longer ends
                     # the episode immediately.
@@ -916,10 +939,10 @@ def main() -> None:
                     stat["clearance_guard_penalty_sum"] += float(
                         clearance_guard_penalties[i]
                     )
-                    stat["swept_d_min"] = min(
-                        stat["swept_d_min"],
-                        float(info.get("swept_d_min", np.inf)),
-                    )
+                    swept_value = info.get('swept_d_min')
+                    if swept_value is not None:
+                        stat['swept_d_min'] = (float(swept_value) if stat['swept_d_min'] is None
+                                              else min(stat['swept_d_min'], float(swept_value)))
                     for key in ("process_envelope_minimum_m", "endpoint_envelope_minimum_m"):
                         value = info.get(key)
                         if value is not None:
@@ -1061,12 +1084,16 @@ def main() -> None:
             ); update += 1
             update_seconds = time.perf_counter() - update_started
             training_seconds = rollout_seconds + update_seconds
-            mean = lambda key: float(np.mean([r[key] for r in recent])) if recent else None
+            def mean(key):
+                measured = [r[key] for r in recent if r.get(key) is not None]
+                return float(np.mean(measured)) if measured else None
             record = {"step": initial_global_step + completed_steps,
                       "run_step": completed_steps, "update": update, "episodes": episodes,
                       "mean_return_last100": mean("return"), "success_rate_last100": mean("success"), "collision_rate_last100": mean("collision"),
                       "obstacle_collision_rate_last100": mean("obstacle_collision"),
-                      "mean_swept_d_min_last100": mean("swept_d_min"),
+                      "training_diagnostics_mode": config['train'].get('environment_diagnostics', 'full'),
+                      "mean_swept_d_min_last100": (None if config['train'].get('environment_diagnostics') == 'minimal'
+                                                  else mean("swept_d_min")),
                       "self_collision_rate_last100": mean("self_collision"),
                       "environment_collision_rate_last100": mean("environment_collision"),
                       "mean_length_last100": mean("length"), "mean_reward": float(rewards.mean()), "mean_residual_penalty": float(np.mean(rollout["residual_penalties"])), "mean_composition_penalty": float(np.mean(rollout["composition_penalties"])), "mean_clearance_progress_reward": float(np.mean(rollout["clearance_progress_rewards"])), "mean_clearance_guard_penalty": float(np.mean(rollout["clearance_guard_penalties"])), "mean_clearance_gate": float(np.mean(rollout["clearance_gate_means"])), "mean_proximity_cost": float(np.mean(rollout["proximity_costs"])), "mean_ungated_proximity_cost": float(np.mean(rollout["ungated_proximity_costs"])), "gamma_mean": float(gammas.mean()), "action_abs_mean": float(np.mean(np.abs(batch["actions"]))), "action_abs_max": float(np.max(np.abs(batch["actions"]))), **metrics}

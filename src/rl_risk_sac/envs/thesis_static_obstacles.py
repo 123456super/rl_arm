@@ -204,6 +204,7 @@ class StaticObstacleMixin:
         self.dynamic_history_substeps = 0
         self.dynamic_position_history = []
         self._dynamic_prediction_cache = {}
+        self._dynamic_envelope_cache = {}
         self.obstacle_position.fill(0.0)
         self.obstacle_velocity.fill(0.0)
         for body_id in self._obstacle_body_ids:
@@ -215,6 +216,31 @@ class StaticObstacleMixin:
         if self.contract.scene == "none":
             self.obstacle_sampling_proposals = 0
             self.obstacle_sampling_time_s = 0.0
+            return
+        if getattr(self, 'target_scenes_enabled', False):
+            from rl_risk_sac.envs.target_scenes import TargetSceneGenerator
+            self.obstacle_sampling_proposals = 0
+            started = perf_counter()
+            try:
+                TargetSceneGenerator(self).build()
+                if self.contract.scene == 'hybrid':
+                    from rl_risk_sac.envs.target_dynamic_scenes import TargetDynamicSceneGenerator
+                    if self._target_dynamic_generator is None:
+                        self._target_dynamic_generator = TargetDynamicSceneGenerator(self)
+                    self._target_dynamic_generator.attach()
+            finally:
+                self.obstacle_sampling_time_s = perf_counter() - started
+            return
+        if self.generalization_scenes_enabled:
+            from rl_risk_sac.envs.generalization_scenes import GeneralizationSceneGenerator
+            self.obstacle_sampling_proposals = 0
+            started = perf_counter()
+            if self._generalization_generator is None:
+                self._generalization_generator = GeneralizationSceneGenerator(self)
+            try:
+                self._generalization_generator.build()
+            finally:
+                self.obstacle_sampling_time_s = perf_counter() - started
             return
         sampling_started = perf_counter()
         self.obstacle_sampling_proposals = 0

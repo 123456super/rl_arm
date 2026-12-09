@@ -1,0 +1,9 @@
+includes:
+  - paper_s2_target_linear_finetune10m.yaml
+
+train:
+  target_scene_prefetch:
+    enabled: true
+    num_workers: 4
+    capacity: 32
+    cpu_ids: [4, 10, 16, 22]

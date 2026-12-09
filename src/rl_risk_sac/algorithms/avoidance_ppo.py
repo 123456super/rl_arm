@@ -479,6 +479,22 @@ class AvoidancePPOAgent(PPOTrainingCore):
 
 
     @torch.no_grad()
+    def deterministic_candidates(self, observations: np.ndarray):
+        """Exact deterministic actions without training-only value/likelihood work."""
+        obs = torch.as_tensor(observations, dtype=torch.float32, device=self.device)
+        mean, base, residual = self._latent_policy_components(obs)
+        action = mean
+        if self.residual_action_limit is not None:
+            # Keep the original arithmetic: mean-base can round differently
+            # from residual, and is intentionally used for executed actions.
+            action = base + self._squash_residual(mean - base)
+            residual = self._squash_residual(residual)
+        return action.cpu().numpy().astype(np.float32), {
+            'base_actions': base.cpu().numpy().astype(np.float32),
+            'residual_actions': residual.cpu().numpy().astype(np.float32),
+        }
+
+    @torch.no_grad()
     def act_for_deployment(
         self,
         observations: np.ndarray,

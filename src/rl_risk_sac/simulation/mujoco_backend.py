@@ -133,6 +133,33 @@ def prepareEnvelopeObbs(obbs):
     return PreparedEnvelopeObbs(boxes, tuple(_obstacle_query_key(box) for box in boxes))
 
 
+@dataclass
+class PreparedMovingEnvelopeObbs:
+    """Static action data plus versioned snapshots of just the moving rows."""
+    snapshot: PreparedEnvelopeObbs
+    dynamic_indices: tuple
+
+    def update(self, moving_boxes):
+        boxes = keys = None
+        for index, box in zip(self.dynamic_indices, moving_boxes, strict=True):
+            prepared = prepareEnvelopeObbs([box])
+            if prepared.keys[0] != self.snapshot.keys[index]:
+                if boxes is None:
+                    boxes, keys = list(self.snapshot.boxes), list(self.snapshot.keys)
+                boxes[index], keys[index] = prepared.boxes[0], prepared.keys[0]
+        if boxes is not None:
+            self.snapshot = PreparedEnvelopeObbs(tuple(boxes), tuple(keys))
+        return self.snapshot
+
+
+def prepareMovingEnvelopeObbs(obbs, dynamic_indices):
+    prepared = prepareEnvelopeObbs(obbs)
+    indices = tuple(int(i) for i in dynamic_indices)
+    if len(set(indices)) != len(indices) or any(i < 0 or i >= len(prepared) for i in indices):
+        raise ValueError('moving OBB indices must be distinct valid rows')
+    return PreparedMovingEnvelopeObbs(prepared, indices)
+
+
 def obstacleShape(kind, half_extents):
     """One native shape definition shared by physical and scratch geoms."""
     types = {'box': GEOM_BOX, 'sphere': GEOM_SPHERE,
@@ -687,6 +714,15 @@ def getLinkFrameMatrices(bodyUniqueId, linkIndices, *, physicsClientId):
             w.data.xmat[bodies].reshape(-1, 3, 3).copy())
 
 
+def getLinkFramePosition(bodyUniqueId, linkIndex, *, physicsClientId):
+    """Live link origin without allocating velocities or converting rotations."""
+    w = _world(physicsClientId)
+    if bodyUniqueId != w.robot_id or not w.robot_loaded:
+        raise ValueError('link position requires the loaded robot')
+    w.forward()
+    return w.data.xpos[w.link_bodies[linkIndex]].copy()
+
+
 def calculateJacobian(bodyUniqueId, linkIndex, localPosition, objPositions, objVelocities, objAccelerations, *, physicsClientId):
     w = _world(physicsClientId)
     w.forward()
@@ -1021,6 +1057,35 @@ def convexShapeDistancesMany(geometry, shape_ids, boxes, *, physicsClientId):
     return values
 
 
+def convexShapeClosestPointsMany(geometry, shape_ids, boxes, *, physicsClientId):
+    """Prepare each envelope/obstacle once, then batch exact nearest points."""
+    w = _world(physicsClientId)
+    count, rows = len(shape_ids), len(boxes)
+    if not count or not rows:
+        return np.empty((rows, count)), np.empty((rows, count, 6))
+    required = count + rows
+    if (getattr(w, 'closest_query_model', None) is None
+            or w.closest_query_model.ngeom < required):
+        capacity = max(16, 1 << (required - 1).bit_length())
+        w.closest_query_model = _query_model('<geom type="box" size=".1 .1 .1"/>' * capacity)
+        w.closest_query_data = mujoco.MjData(w.closest_query_model)
+        w.closest_pair_plans = {}
+    model, data = w.closest_query_model, w.closest_query_data
+    for i, (shape, (_, position, quaternion)) in enumerate(zip(shape_ids, geometry, strict=True)):
+        _set_geom(model, i, w.shapes[shape])
+        _query_pose(model, data, i, position, quaternion)
+    for row, (shape, position, quaternion) in enumerate(boxes):
+        _set_geom(model, count + row, w.shapes[shape])
+        _query_pose(model, data, count + row, position, quaternion)
+    key = (count, rows)
+    if key not in w.closest_pair_plans:
+        w.closest_pair_plans[key] = DistancePairs(
+            np.tile(np.arange(count), rows), np.repeat(np.arange(count, count + rows), count),
+            model.ngeom)
+    distances, points = w.closest_pair_plans[key].evaluate_contacts(model, data, 100.)
+    return distances.reshape(rows, count), points.reshape(rows, count, 6)
+
+
 def convexShapeMinimumDistance(geometry, shape_ids, geometry_key, position,
                                half_extents, quaternion, *, physicsClientId, obstacle_kind="box"):
     """Float64 minimum for repeated fixed poses during scene construction.
@@ -1067,7 +1132,8 @@ def convexShapeMinimumDistance(geometry, shape_ids, geometry_key, position,
                for i in range(count))
 
 
-def nativeEnvelopeDistances(obbs, *, jointPositions=None, jointIndices=(), physicsClientId):
+def nativeEnvelopeDistances(obbs, *, jointPositions=None, jointIndices=(),
+                            minimumOnly=False, physicsClientId):
     """OBB distances and lowest Z for the fixed, link-attached safety sites.
 
     Sites are updated by native forward kinematics. Counterfactual positions
@@ -1102,7 +1168,8 @@ def nativeEnvelopeDistances(obbs, *, jointPositions=None, jointIndices=(), physi
                         radii * np.sqrt(np.maximum(0., 1. - axis_z * axis_z)), radii)
     lowest_z = positions[:, 2] - .5 * w.envelope_lengths * np.abs(axis_z) - radial_z
     if not obbs:
-        return np.empty((0, count), dtype=np.float32), lowest_z
+        return (np.full(count, np.inf, dtype=np.float32) if minimumOnly
+                else np.empty((0, count), dtype=np.float32)), lowest_z
     required = count + len(obbs)
     if w.envelope_query_model is None or w.envelope_query_model.ngeom < required:
         capacity = max(16, 1 << (required - 1).bit_length())
@@ -1145,7 +1212,9 @@ def nativeEnvelopeDistances(obbs, *, jointPositions=None, jointIndices=(), physi
             np.repeat(np.arange(count, count + len(obbs)), count),
             model.ngeom, dtype=np.float32,
         )
-    values = w.envelope_pair_plans[key].evaluate(model, data, 100.).reshape(len(obbs), count)
+    plan = w.envelope_pair_plans[key]
+    values = (plan.minimum_columns(model, data, 100., count) if minimumOnly
+              else plan.evaluate(model, data, 100.).reshape(len(obbs), count))
     return values, lowest_z
 
 

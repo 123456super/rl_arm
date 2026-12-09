@@ -1,0 +1,11 @@
+# Stage 2c: four side walls and a bottom; entry is from above.
+includes:
+  - paper_s1_target_clutter.yaml
+thesis:
+  target_scenes:
+    families: {side_entry: 0.0, between_objects: 0.0, staggered: 0.0, top_box: 1.0}
+    # Fixed final orientation needs room for the wrist/forearm; start shallow.
+    opening_width_range_m: [0.60, 0.80]
+    depth_range_m: [0.60, 0.80]
+    opening_height_range_m: [0.22, 0.32]
+    target_depth_range_m: [0.04, 0.08]

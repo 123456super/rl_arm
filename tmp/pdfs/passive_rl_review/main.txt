@@ -1,0 +1,857 @@
+                                                               Robotics and Autonomous Systems 197 (2026) 105293
+
+
+                                                                     Contents lists available at ScienceDirect
+
+
+                                                         Robotics and Autonomous Systems
+                                                            journal homepage: www.elsevier.com/locate/robot
+
+
+
+
+Passive Reinforcement Learning with Optimal Control for Safe Convergence
+in Cyber–physical SystemsI
+Nicola Piccinelli a               ,1 ,∗, Daniele Meli b ,1 , Enrico Bonoldi a , Riccardo Muradore a
+a
+    Department of Engineering for Innovation Medicine, University of Verona, strada Le Grazie 15, Verona, 37135, Italy
+b
+    Department of Computer Science, University of Verona, strada Le Grazie 15, Verona, 37135, Italy
+
+
+
+ARTICLE                  INFO                               ABSTRACT
+
+Keywords:                                                   Reinforcement Learning (RL) can compute optimal strategies for accomplishing difficult tasks in complex
+Reinforcement Learning                                      scenarios. However, most RL algorithms do not provide safety and performance guarantees during the
+Robotics                                                    deployment phase. This is a critical drawback when RL is applied to cyber–physical systems such as robotic
+Optimal control
+                                                            manipulators, where the goal is to always and safely converge to a desired goal or equilibrium state.
+Passivity based control
+                                                            Specifically, one fundamental safety requirement for robotic systems is closed-loop L2 -stability, which has
+Safe learning
+Real-world deployment
+                                                            passivity as a sufficient condition. This paper proposes a novel switched RL control scheme for robotic systems,
+                                                            with passivity and asymptotic stability guarantees. This combines RL over constrained Markov decision processes,
+                                                            for passive training and inference, with Linear Quadratic Regulation (LQR) for asymptotic convergence to the
+                                                            desired equilibrium point. During RL training, the energy stored in the system is monitored via the virtual
+                                                            energy tank approach to train a cost critic function. During inference, the virtual energy tank modulates the
+                                                            command input to guarantee passivity. Finally, the reward design of the RL agent is based on the Lyapunov
+                                                            function associated with LQR control, in order to steer the system state towards the LQR basin of attraction,
+                                                            where a switching mechanism is triggered to guarantee asymptotic convergence. We compare our methodology
+                                                            with a model-based controller and other RL and model-based architectures applied to a paradigmatic under-
+                                                            actuated cart–pole system, an instance of a 2-DOF robotic manipulator, both in simulation and on a real setup.
+                                                            We also test the generality of our approach, with an experiment on a 6-DOF manipulator in simulation. The
+                                                            experimental validation shows that our methodology performs better in training and inference, even in the
+                                                            presence of plant modelling errors, while guaranteeing passivity and safety in the presence of large disruptive
+                                                            disturbances.
+
+
+
+    Reinforcement Learning (RL) is a well-established approach to op-                                This paper considers two different aspects of safety for cyber–
+timal decision-making, which does not require any prior information                              physical systems. First, from the perspective of dynamical systems, the
+about the plant and the environment. This is appealing for complex                               safe deployment of an RL policy requires asymptotic convergence, i.e., the
+cyber–physical systems, e.g., robots [1]. However, safely transferring                           system must always converge to the specified goal (or equilibrium)
+an RL strategy from simulation to real systems (sim-to-real) is a signif-                        state. Second, the RL policy shall not generate infeasible or disruptive
+icant challenge [2] due to the lack of safety guarantees during policy                           commands, leading to system divergence. Then, we exploit passivity
+exploration and the modelling gap with the uncertain world.                                      as a fundamental energy-related safety requirement for cyber–physical
+    Safe RL aims to ensure that an agent learns while maintaining                                systems, as it ensures closed-loop 2 stability [4]. Specifically, we
+safety constraints throughout training and deployment [3]. One com-                              address the challenge of enforcing passivity in learning-based control
+mon approach is to impose constraints on the policy structure using                              schemes [5]. Passivity-Based Control (PBC), while effective for en-
+prior domain knowledge. Another method involves designing backup                                 suring stability, often comes at the cost of reduced task performance
+policies, either through expert demonstrations or predefined safety                              (and possibly non-convergence) [6], a limitation that optimal learning-
+mechanisms. Additionally, reward shaping can be used to guide the                                based strategies can mitigate. Previous works have explored different
+agent towards safe behaviour, though conflicting reward signals may
+                                                                                                 approaches to integrating passivity with learning-based control. For
+reduce its effectiveness.
+
+
+    I This article is part of a Special issue entitled: ‘Planning & Learning’ published in Robotics and Autonomous Systems.
+    ∗ Corresponding author.
+         E-mail address: nicola.piccinelli@univr.it (N. Piccinelli).
+     1
+         Equal contribution.
+
+https://doi.org/10.1016/j.robot.2025.105293
+
+Available online 19 December 2025
+0921-8890/© 2025 The Authors. Published by Elsevier B.V. This is an open access article under the CC BY license (http://creativecommons.org/licenses/by/4.0/).
+N. Piccinelli et al.                                                                                              Robotics and Autonomous Systems 197 (2026) 105293
+
+
+instance, [7] proposed using neural approximators to replace a PD                   the set of learnable policies, improving training efficiency and safety.
+controller for stabilising an inverted pendulum. However, their method              However, it is often infeasible in practical complex domains due to the
+is highly task-specific and does not generalise beyond the training                 lack of sufficiently accurate mathematical models, harming generalisa-
+conditions. More recently, [8,9] incorporated PBC into a reinforcement              tion. A different approach is to use task demonstrations gathered from
+learning (RL) framework, ensuring passivity through episode pruning.                experts or past system executions, either to learn a safe backup policy
+However, they design a tank-based layer in the control scheme to en-                to be interleaved with the RL policy in inference [17], or to improve
+force passivity at inference time (i.e., after training), thus only realising       training efficiency [18], e.g., for dexterous robotic manipulation [19].
+simple stability.                                                                   In this setting, the quality and generality of selected demonstrations
+    In contrast, we propose a novel RL-based methodology for the                    are crucial, practically limiting application to complex safe and critical
+control of cyber–physical systems (e.g., robotic manipulators), real-               scenarios such as surgical robotics [20]. Another solution to safe RL is
+ising asymptotic convergence to a desired equilibrium point under                   to shape the reward with additional signals pushing the agent towards
+passivity constraints. Specifically, we define the problem as a Con-                desirable behaviour, e.g., with logical specifications defining risks and
+strained Markov Decision Process (CMDP), with RL solving a con-                     constraints [21,22]. Nonetheless, this converts the RL problem into
+strained optimisation problem via Lagrangian relaxation [10]. The                   a multi-objective optimisation, which is generally inefficient when
+constraint function models a virtual energy tank [6], monitoring the                evaluating many or contrasting reward signals [14]. The alternative
+physical energy flow between plant and controller. The energy tank                  approach considered in this paper is to model the RL environment
+approach to Passivity-Based Control (PBC) is domain-agnostic, hence                 as a CMDP [23], i.e., defining a cost signal similar to the classical
+being particularly appealing in combination with model-free control                 reward but acting as a constraint to the RL optimisation problem.
+and optimisation architectures. The constrained RL agent aims to safely             This can be solved, e.g., with Lagrangian optimisation [10]. As shown
+steer the system state in proximity of the desired equilibrium, dealing             in autonomous driving [24], CMDPs provide better safety guarantees
+                                                                                    than reward shaping techniques. However, they have yet to be applied
+with the non-linearities of the plant. Then, to guarantee asymptotic con-
+                                                                                    to the problem of passive (hence stable) and energy-aware control of
+vergence when close to the equilibrium, drawing inspiration from [11],
+                                                                                    cyber–physical systems.
+we integrate RL with model-based optimal control for linear systems via
+                                                                                        Related to safety, another crucial requirement for cyber–physical
+Linear Quadratic Regulation (LQR) [12]. Unlike [11], we do not rely
+                                                                                    systems is the asymptotic convergence to a desired equilibrium. When
+on LQR-based reward shaping, which may be ineffective in addressing
+                                                                                    solving this problem with RL, typically, the equilibrium is embedded in
+convergence complexity [13] and lead to sub-optimal solutions [14].
+                                                                                    the reward function as the task goal. Though the convergence of RL has
+Instead, we adopt a switched control scheme, leveraging a Lyapunov
+                                                                                    been formally proved by [13], the rate of convergence depends on the
+criterion defined over the linearisation of the cyber–physical system
+                                                                                    approximation quality (e.g., the number of parameters) of the policy
+around the desired equilibrium. This formulation relaxes RL conver-
+                                                                                    function. When RL is applied to a nonlinear control system, usually the
+gence requirements, simplifies the definition of a local Lyapunov func-
+                                                                                    aim is for the policy to converge to actions which realise asymptotic
+tion, and enhances the synergy between model-free and model-based
+                                                                                    stability to a pre-defined goal state. Hence, while RL can easily achieve
+optimal control, improving computational efficiency.
+                                                                                    simple equilibrium stability, realising asymptotic stability is often much
+    The main contributions of this paper are:                                       harder, depending on the specific convergence rate. Exploiting prior
+                                                                                    domain knowledge at the learning stage can improve the convergence
+     • modelling the passive RL problem as a CMDP, with tank-based
+                                                                                    rate towards the asymptotic equilibrium [25]. Recently, Lyapunov-
+       cost. This fosters passive exploration during training, resulting in
+                                                                                    based reward [26] and constraint shaping [27] have been proposed to
+       more stable convergence to the optimum and better performance
+                                                                                    address both the convergence and safety issues by exploiting Lyapunov
+       than other RL architectures.
+                                                                                    theory from dynamical systems theory. However, RL is typically applied
+     • theoretical proof that, endowing the RL-controlled plant with PBC
+                                                                                    to non-linear and high-dimensional problems; hence, defining a suitable
+       guarantees passivity, the switched controller is able to provide the
+                                                                                    Lyapunov function constitutes another optimisation problem on its
+       asymptotic stability of the overall system;
+                                                                                    own [28].
+     • empirical evaluation in a paradigmatic under-actuated cart–pole                  Regarding Passivity-Based Control (PBC), a domain-agnostic ap-
+       system, showing that our architecture performs better than other             proach to enforce passivity-by-design uses a virtual energy tank
+       RL and model-based schemes. We also transfer the policy on                   equipped with an initial energy budget [6]. The tank dynamics moni-
+       a real system to prove the feasibility of our approach for real              tors the physical energy flow between the plant, the environment and
+       robotic applications, showing convergence under plant model                  the controller. The closed-loop system is passive and stable whenever
+       uncertainty and non-divergence under exogenous disturbances.                 the energy level is positive. When the energy is going to become
+       Finally, we tested our approach on a 6-DOF manipulator to show               negative, the control action is modulated to guarantee a positive energy
+       its scalability on more complex systems.                                     level. Thus, PBC via a virtual energy tank is generally adopted when it
+                                                                                    is difficult to accurately model the system and derive sufficient stability
+The paper is organised as follows: in Section 1, we present the related
+                                                                                    conditions. The main drawback of PBC is the loss of performance due to
+works to the proposed methodology and in Section 2 we provide the
+                                                                                    the lack of optimisation during the control design [6]. Thus, the energy
+mathematical background. In Section 3, we describe the proposed
+                                                                                    tank has been integrated into optimisation frameworks for shared
+methodology. In Section 4, we validate it on a simulation setup for                 autonomy and mobile robotics [29,30]. It is also particularly appealing
+the cart–pole system (Section 4.3), and we present the sim-to-real eval-            when dealing with unknown or unbounded communication delay in
+uation of the control architecture (Section 4.4). We also validate the              bilateral teleoperation [31], combined with optimisation and MPC-
+generality of our methodology, by studying the stability of a simulated             based control [32,33]. Finally, to properly employ PBC, the energy tank
+6-DOF robotic manipulator (Section 4.5). Finally, in Section 5, we draw             needs to be initialised with a certain amount of energy (the so-called
+conclusions and outline possible future works.                                      task energy); in [34], a constructive way of setting the initial energy in
+                                                                                    the tank based on the estimated energy consumption is provided.
+1. Related works
+                                                                                    2. Background
+    Safe RL has gained much attention from the AI research community
+in the last decade [3]. In this context, two main approaches are avail-                We now introduce relevant notation and background for the key
+able. The first methodology is to exploit available prior knowledge to              blocks of our methodology, namely CMDP, optimal linear control via
+define safety constraints on the policy structure [15,16]. This restricts           LQR, and the virtual energy tank approach to guarantee passivity.
+
+                                                                                2
+N. Piccinelli et al.                                                                                                        Robotics and Autonomous Systems 197 (2026) 105293
+
+
+2.1. Constrained Reinforcement Learning (C-RL)                                       the (average) cost constraint is violated, 𝐽̄𝐶 (𝜋𝜃 ) − 𝑑 > 0. When the
+                                                                                     constraint is not violated, 𝜆𝑘 is set to zero, and the update of the actor
+    RL assumes a decision-making problem is formalised as a MDP,                     depends only on the value critic 𝐽 (𝜋𝜃 ).
+represented by a tuple ⟨𝑆, 𝐴, 𝑇 , 𝜌, 𝛾⟩. 𝑆 is the state space; 𝐴 is the set              The results in [13] establish the asymptotic convergence of both
+of actions; T ∶ 𝑆 × 𝐴 → 𝑆 is the transition function mapping the                     RL and Lagrangian C-RL. Specifically, for an 𝜖-universal approxima-
+current state into the next state, given an action executed by the agent;            tion of the optimal policy in a Markov Decision Process (MDP) or a
+𝜌 ∶ 𝑆 × 𝐴 → R is the reward function providing a score for each action–              Constrained MDP (CMDP) with bounded rewards, the optimality gap is
+state pair; 𝛾 ∈ (0, 1] is a discount factor to penalise long sequences of            bounded by
+actions. The goal of RL is to learn a policy map 𝜋 ∶ 𝑆 → 𝐴, which                                                 𝜖
+returns the best action at any given state, resulting in a (potentially              𝛥 = 𝐽 (𝜋 ∗ ) − 𝐽 (𝜋𝜃 ) ≤                                                            (6)
+                                                                                                                 1−𝛾
+infinite) sequence of state–action pairs 𝜏 = ⟨𝑠0 , 𝑎0 , 𝑠1 , 𝑎1 , …⟩. We then
+                                                                                     with 𝛾 ∈ (0, 1). 𝐽 (𝜋 ∗ ) represents the return of the optimal policy 𝜋 ∗ ,
+say that the sequence 𝜏 follows the policy 𝜋, 𝜏 ∼ 𝜋. In a more practical
+                                                                                     and 𝐽 (𝜋𝜃 ) represents the return of the learned policy 𝜋𝜃 . In the case
+setting with a finite time horizon 𝑇 , actions are selected to maximise
+                                                                                     of C-RL, this bound is achieved within a finite number of Lagrangian
+the expected (discounted) return or value function
+             [𝑇                  ]                                                   update steps [13].
+               ∑                                                                        Without loss of generality, in this paper, we consider the Deep
+𝐽 (𝜋) = E𝜏∼𝜋      𝛾 𝑖 𝜌(𝑠𝑖 , 𝑎𝑖 )                                          (1)
+                                                                                     Deterministic Policy Gradient (DDPG) architecture [36] for actor-critic
+                   𝑖=0
+                                                                                     RL, which supports continuous state and action spaces, hence being
+In the popular actor-critic RL framework [35], 𝐽 (𝜋) and 𝜋 are ap-                   more realistic for its adoption on cyber–physical systems. However, any
+proximated by two (deep) neural networks, the critic and the actor,                  other actor-critic architecture may well be employed.
+respectively. The actor network is modelled as 𝜋𝜃 = 𝜋(⋅|𝑠; 𝜃), where
+the parameters 𝜃 are updated (together with parameters of the critic
+                                                                                     2.2. Virtual energy tank
+network) iteratively as the agent gathers batches of experience from the
+environment, by exploiting a gradient-descent method ∇𝜃 𝐽 (𝜋𝜃 ). More
+                                                                                         Let
+formally, we recall the degree of approximation of a parametric model
+(e.g., a deep neural network) for the RL policy as follows.                              ̈ + 𝑪(𝒒, 𝒒)
+                                                                                     𝑩(𝒒)𝒒(𝑡)        ̇ + 𝑫 𝒒̇ + 𝒈(𝒒) = 𝝉(𝑡) + 𝝉 𝑒 (𝑡)
+                                                                                                  ̇ 𝒒(𝑡)                                                                 (7)
+
+Definition 1 (𝜖-Universal Approximation [13]). A parametrisation 𝜋𝜃 is               be the dynamic equations of motion of an 𝑛-DOF manipulator, where
+an 𝜖-universal approximation for 𝜋 if, for some 𝜖 > 0, there exists a set            𝒒(𝑡) ∈ R𝑛 are the generalised coordinates. The joint torques 𝝉(𝑡), 𝝉 𝑒 (𝑡) ∈
+of parameters 𝜃̄ such that the following inequality holds                            R𝑛 are the control and external torques, respectively. The matrices
+                                                                                                      ̇ 𝑫 ⪰ 0 are the inertia, Coriolis and centrifugal, and
+                                                                                     𝑩(𝒒) ≻ 0, 𝑪(𝒒, 𝒒),
+max       ‖𝜋(𝑎 ∣ 𝑠) − 𝜋𝜃̄ (𝑎 ∣ 𝑠)‖ 𝑑𝑎 ≤ 𝜖                                 (2)        friction terms, respectively [37]. The vector 𝒈(𝒒) = 𝜕𝑉𝜕𝒒(𝒒) represents the
+𝑠∈𝑆 ∫𝐴
+                                                                                     joint torques due to the potential energy. In this setting, we assume
+    The degree of approximation 𝜖 depends on the specific neural                     rigid links, and thus, we do not have any other sources of potential
+architecture, e.g., the number of parameters 𝜃.                                      energy except the gravitational field [38].
+    In Constrained RL (C-RL), a CMDP is defined as ⟨𝑆, 𝐴, 𝑇 , 𝜌, 𝛾, {𝐶𝑖 }⟩,              Let (𝒒(𝑡)) be the total energy of the manipulator
+where 𝐶𝑖 ∶ 𝑆 × 𝐴 → R, 𝑖 = 1, … , 𝑁 are costs similar to negative
+                                                                                                   1 𝑇
+rewards, associated with undesired state–action pairs for the agent.                 (𝒒(𝑡)) =       𝒒̇ (𝑡)𝑩(𝒒)𝒒(𝑡)
+                                                                                                               ̇ + 𝑉 (𝒒(𝑡))                                              (8)
+                                                                                                   2
+Hence, we can define 𝑁 cost value functions (i.e., one for each inequality
+                                                                                                1 𝑇
+constraint) in the form                                                              where      2
+                                                                                                  𝒒̇ (𝑡)𝑩(𝒒)𝒒(𝑡)
+                                                                                                            ̇    is the kinetic energy and 𝑉 (𝒒(𝑡)) is the poten-
+               [∞                    ]                                               tial energy. Considering the passivity condition for mechanical sys-
+                ∑
+𝐽𝐶𝑖 (𝜋) = E𝜏∼𝜋      𝛾 𝑖 𝐶𝑖 (𝑠𝑖 , 𝑎𝑖 )                                  (3)           tems [38], the following power relationship holds
+                       𝑖=0
+                                                                                      ̇
+                                                                                     (𝒒) ≤ 𝒒̇ 𝑇 (𝑡)(𝝉(𝑡) + 𝝉 𝑒 (𝑡))                                                     (9)
+and define the C-RL problem as maximising (1) while subject to
+𝐽𝐶𝑖 (𝜋) < 𝑑𝑖 , where 𝑑𝑖 ∈ R, 𝑖 = 1, … , 𝑁, is a threshold defining the               where the function (𝒒) can be seen as an energy storage function
+relaxation of the cost constraint 𝐶𝑖 . For ease of notation, from now                for the manipulator dynamics (7) [38]. This means that the overall
+on, we assume that costs (3) are written as a single cost function 𝐶                 energy stored in the system is always bounded by the already stored
+(with corresponding threshold vector 𝑑) and thus as a single cost value              energy and the energy supplied at the power ports (𝝉(𝑡), 𝒒(𝑡))  ̇    and
+function 𝐽𝐶 (𝜋). Hence, the actor-critic architecture can be extended to             (𝝉 𝑒 (𝑡), 𝒒(𝑡))
+                                                                                               ̇     [39]. Assuming the manipulator dynamics (7) passive [38]
+C-RL, considering an additional cost critic network 𝐽𝐶 (𝜋𝜃 ) parametrised            and given the power inequality (9), PBC aims at designing a controller
+by 𝜃. To account for this constraint, we consider the specific C-RL                  making the closed-loop system with the manipulator passive at the
+formulation based on Lagrangian optimisation [10], and update 𝜃                      environment power port (𝝉 𝑒 (𝑡), 𝒒(𝑡)),
+                                                                                                                        ̇    i.e.,
+according to the gradient ∇𝜃 L, where L is the overall loss function
+defined as
+                                                                                      ̇
+                                                                                     (𝒒(𝑡)) − 𝒒̇ 𝑇 (𝑡)𝝉(𝑡) ≤ 𝒒̇ 𝑇 (𝑡)𝝉 𝑒 (𝑡),                                         (10)
+        1 (                    )
+                                                                                     via a virtual energy tank. Let the virtual energy tank dynamics be
+L=          𝐽 (𝜋𝜃 ) − 𝜆𝐽𝐶 (𝜋𝜃 )                                       (4)
+      1+𝜆                                                                            {
+and 𝜆 is the Lagrange multiplier. At each batch iteration 𝑘, 𝜆 is updated              𝑥̇ 𝑡 (𝑡) = 𝑢𝑡 (𝑡)
+                                                                                                   𝜕𝐸(𝑥𝑡 )                                                             (11)
+according to the following rule                                                         𝑦𝑡 (𝑡) =    𝜕𝑥𝑡
+                                                                                                           = 𝑥𝑡 (𝑡)
+
+𝜆𝑘 ← (𝜆𝑘−1 + 𝐾(𝐽̄𝐶 (𝜋𝜃 ) − 𝑑))+                                           (5)        where 𝑥𝑡 (𝑡) ∈ R is the state of the tank and (𝑢𝑡 (𝑡), 𝑦𝑡 (𝑡)) ∈ R × R is the
+                                                                                     power port through which the tank can exchange energy with the rest
+where 𝐾 ∈ R+ , 𝐽̄𝐶 (𝜋𝜃 ) denotes the average of cost value estimations
+                                                                                     of the world, and let
+at batch 𝑘, and (⋅)+ ensures that 𝜆𝑘 > 0. In other words, the above
+update rule is a sort of integral control law2 which increases 𝜆𝑘 when                        1 2
+                                                                                     𝐸(𝑥𝑡 ) =  𝑥 (𝑡)                                                    (12)
+                                                                                              2 𝑡
+                                                                                     be the energy stored in the tank [32]. The robot (7) is interconnected
+  2
+    A more sophisticated control law could be used as in [10]. However, this         to the energy tank and uses the energy stored in the tank to implement
+did not introduce significant benefits in our experiments.                           the control action 𝝉(𝑡). This can be done by implementing the following
+
+                                                                                 3
+N. Piccinelli et al.                                                                                            Robotics and Autonomous Systems 197 (2026) 105293
+
+
+power-preserving interconnection between the robot and the energy
+tank
+{
+  𝝉(𝑡) = 𝝎(𝑡) 𝑦𝑡 (𝑡)
+                                                             (13)
+  𝑢𝑡 (𝑡) = −𝝎𝑇 (𝑡)𝒒(𝑡)
+                   ̇
+where 𝝎(𝑡) ∈ R𝑛 is the modulation factor. By substituting (13) in (7),
+we get the manipulator dynamics coupled with the energy tank and
+controlled through 𝝎(𝑡)
+
+    ̈ + 𝑪(𝒒, 𝒒)
+𝑩(𝒒)𝒒(𝑡)        ̇ + 𝑫 𝒒̇ + 𝒈(𝒒) = 𝝎(𝑡)𝑥𝑡 (𝑡) + 𝝉 𝑒 (𝑡).
+             ̇ 𝒒(𝑡)                                                 (14)
+
+It is worth mentioning that, thanks to the power interconnection,
+the power used by the manipulator’s actuators 𝒒̇ 𝑇 (𝑡)𝝉(𝑡) reduces the
+available energy in the tank.
+    By monitoring the energy 𝐸(𝑥𝑡 ), we can modulate the desired con-           Fig. 1. Full control architecture during inference. During deployment, the
+trol action 𝝉(𝑡)
+             ̄ computed by the controller to prevent the energy tank            passivity layer ensures passivity, while the switching mechanism facilitates
+depletion. This may happen, e.g., in the case of a non-passive controller       convergence to equilibrium once the cart–pole enters the basin of attraction
+(as in the generic RL case) or in the presence of delays. The modulation        𝜴.
+factor 𝝎(𝑡) is
+        {
+          𝝉(𝑡)𝑥
+          ̄     −1 , if 𝐸(𝑥 ) ≥ 𝜀
+𝝎(𝑡) =          𝑡          𝑡
+                                                                    (15)            • in P-RL, we shape the reward of the agent based on 𝑉 (𝒙) ≤ 𝜎,
+          0,         otherwise                                                        where 𝜎 ∈ R+ is a suitably small constant which defines the
+where 𝜀 > 0 is a positive number to avoid singularities in (11). We do                extent of the basin of attraction where the LQR can guarantee
+not explicitly consider saturation on the upper bound 𝐸 max to keep the               asymptotic stability according to Lyapunov indirect criterion (see
+notation simple. This can be done using a switching variable limiting                 Section 3.1) [41]. In this way, the RL agent is responsible for
+energy storage, as shown in [40].                                                     bringing the system into the basin of attraction. We remark that
+                                                                                      differently unlike other approaches [26,27,42], we do not require
+2.3. Linear Quadratic Regulation                                                      an accurate model of the real non-linear system, since 𝑉 (𝒙) is defined
+                                                                                      for the linear system;
+    The LQR [12] is an optimal control technique for LTI dynamical                  • in the switching between P-RL and LQR, we perform local regula-
+systems in the form                                                                   tion only when the linear approximation around the equilibrium
+{                                                                                     is sufficiently accurate (hence, 𝑉 (𝒙) ≤ 𝜎).
+   𝒙̇ = 𝑨𝒙 + 𝑩𝒖
+                                                              (16)
+   𝒚 = 𝑪𝒙 + 𝑫                                                                   3.1. LQR basin of attraction
+with the aim of minimising the quadratic cost function
+           ∞(
+                                                                                    One key part of our methodology is the definition of the basin of
+                           )
+𝐽=            𝒙𝑇 𝑸𝒙 + 𝒖𝑇 𝑹𝒖 𝑑𝑡                                                  attraction, which is a sufficiently small region around the equilibrium
+      ∫0                                                                        where the Lyapunov indirect criterion guarantees that the asymptotic
+with 𝑸 ≻ 0 (positive definite matrix) and 𝑹 ≻ 0 (positive definite              stability of 𝒙 = 0 for the linearised system with LQR control implies the
+matrix). If (𝑨, 𝑩) is stabilisable and (𝑨, 𝑸1∕2 ) is detectable, then the       asymptotic stability of the non-linear system with the same control. In
+optimal steady-state feedback control law is given by 𝒖 = −𝑲𝒙, where            particular, we define the basin starting from the Lyapunov function of
+                                                                                the linearised system around the equilibrium. More specifically, let
+𝑲 = 𝑹−1 𝑩 𝑇 𝑷                                                       (17)                                              √
+                                                                                         { |            }
+                                                                                𝛺(𝜎) = 𝒙 | ‖𝒙‖2𝑃 ≤ 𝜎 , ‖𝒙‖𝑃 ∶= 𝒙⊤ 𝑃 𝒙,                               (20)
+is the LQR gain obtained from the unique solution 𝑷 ≻ 0 of the                              |
+Algebraic Riccati Equation (ARE) [4]                                            be the sublevel set of 𝑉 (𝒙) = 𝒙⊤ 𝑃 𝒙. For a suitable 𝜎 ∈ R+ , the
+  𝑇                    −1   𝑇                                                   linear approximation of the system in 𝛺(𝜎) is sufficiently accurate to
+𝑨 𝑷 + 𝑷 𝑨 − 𝑷 𝑩𝑹 𝑩 𝑷 + 𝑸 = 𝟎.                                       (18)
+                                                                                guarantee the asymptotic stability of the controlled non-linear system.
+The positive definite quadratic Lyapunov function                               Then, the set 𝛺(𝜎) also provides our switching criterion: once 𝒙 enters it,
+                                                                                we switch to the local LQR controller and achieve asymptotic stability
+𝑉 (𝒙) = 𝒙𝑇 𝑷 𝒙,                                                     (19)
+                                                                                to the desired equilibrium.
+satisfies 𝑉̇ (𝒙) < 0 along trajectories of the closed-loop system. This             To this aim, let the time derivative of the Lyapunov candidate
+condition ensures that the system is globally asymptotically stable in          function 𝑉̇ (𝒙) along the trajectory of the non-linear system dynamics,
+the equilibrium point 𝒙 = 𝟎.                                                    represented as
+
+                                                                                𝒙̇ = (𝑨 − 𝑩𝑲) 𝒙 + 𝒇 nl (𝒙),                                                (21)
+3. Methodology
+                                                                                where 𝑨cl = 𝑨 − 𝑩𝑲 is the linear part (from LQR design around the
+    We now present our methodology for the safe asymptotic conver-              equilibrium), and 𝒇 nl (𝒙) collects the non-linear terms vanishing at the
+gence of cyberphysical systems. The overall architecture during the             equilibrium, 𝒇 nl (𝟎) = 𝟎. Using (18) and (19) one obtains
+inference phase is sketched in Fig. 1. The core idea of our methodology
+is to linearise the model of the robotic system in (7) around a desired         𝑉̇ (𝒙) = 𝒙⊤ 𝑴 𝒙 + 2 𝒙⊤ 𝑷 𝒇 nl (𝒙),                                         (22)
+equilibrium point (without loss of generality, 𝒒 = 𝟎, 𝒒̇ = 𝟎), resulting
+                        [      ]𝑇                                               with 𝑴 = 𝑨⊤cl 𝑷 + 𝑷 𝑨cl in the LQR case.
+in (16) by setting 𝒙 = 𝒒 𝑇 𝒒̇ 𝑇 . Then, we design a hybrid controller,              The objective is to identify the largest sublevel set 𝛺(𝜎) that remains
+switching between Passive Reinforcement Learning (P-RL), i.e., C-RL             within the basin of attraction of the closed-loop nonlinear system. Since
+with an energy tank for passive stability and a local LQR to stabilise          this set cannot be computed analytically, we introduce a Monte Carlo
+the system around the desired equilibrium point. As mentioned in
+                                                                                procedure based on randomised boundary tests. For 𝜎 > 0, let
+Section 2.3, LQR stabilisation is proved with the Lyapunov function
+𝑉 (𝒙) = 𝒙𝑇 𝑷 𝒙. We exploit such information in two ways:                        𝜎 = {𝒙 ∈ R𝑛 ∶ ‖𝒙‖2𝑃 = 𝜎}                                                  (23)
+
+                                                                            4
+N. Piccinelli et al.                                                                                                Robotics and Autonomous Systems 197 (2026) 105293
+
+
+denote the boundary ellipsoid. To generate samples uniformly on 𝜎 ,
+we draw 𝒗 ∼ Unif(S𝑛−1 ) on the Euclidean unit sphere, yielding
+   √          𝒗
+𝒙 = 𝜎 𝑃 −1∕2                                                   (24)
+             ‖𝒗‖2
+which guarantees ‖𝒙‖2𝑃 = 𝜎. This induces the surface measure 𝜇𝑃 ,𝜎 on
+𝜎 used for boundary sampling. We require that
+
+𝑉̇ (𝒙) ≤ −𝛾,       ∀ 𝒙 ∈ 𝜎 ,                                           (25)
+
+for some margin 𝛾 ≥ 0. Since (25) cannot be verified exhaustively, we
+approximate it by sampling 𝑁 i.i.d. points 𝒙𝑠 ∼ 𝜇𝑃 ,𝜎 via (24). Each test
+produces Bernoulli outcomes
+         {
+           1 𝑉̇ (𝒙𝑠 ) ≤ −𝛾,                                                         Fig. 2. Passive RL architecture for training. During the training phase, the
+𝑍𝑠 (𝜎) =                      𝑠 = 1, … , 𝑁.                         (26)
+           0 otherwise                                                              agent’s environment does not include the switching mechanism, and the
+                                                                                    passivity layer remains inactive to allow the constraints to be enforced during
+The number of successful checks is then a binomial random variable                  learning.
+          ∑
+          𝑁
+𝑆(𝜎) =          𝑍𝑠 (𝜎) ∼ Binomial(𝑁, 𝑝(𝜎))                              (27)
+          𝑠=1
+                                                                                    such as deep neural networks. Below, we outline the training process
+with success probability                                                            where the RL problem is formulated as a CMDP.
+            (                      )                                                   The reward of the agent is defined as
+𝑝(𝜎) = 𝜇𝑃 ,𝜎 {𝒙 ∈ 𝜎 ∶ 𝑉̇ (𝒙) ≤ −𝛾} .                                   (28)
+
+We say that the boundary test accepts 𝜎 if 𝑆(𝜎) = 𝑁 (no violations                  𝑅 = − max(0, 𝑉 (𝒙) − 𝜎).                                                   (34)
+detected). To locate the largest admissible level, we embed the ran-                In this way, we encourage the agent to approach the basin of attraction
+domised test into a bisection search over 𝜎 in logarithmic coordinates.             of the LQR controller, corresponding to 𝛺 in (20). The constraint of the
+Let 𝐼0 = [log 𝜎min , log 𝜎max ] be an initial interval with a guaranteed            CMDP is defined as
+feasible point at 𝜎min and an infeasible point at 𝜎max . At iteration 𝑘,                           √
+we define                                                                           𝐶𝑘 = −(𝑥𝑡,𝑘 − 2𝜀)                                                     (35)
+         (            )                                                                                                                      √
+𝜎𝑘 = exp 12 (𝐿𝑘 + 𝑅𝑘 )                                              (29)            and at each time step 𝑘, we want 𝐶𝑘 ≤ 0, i.e., 𝑥𝑡,𝑘 ≥ 2𝜀, in order to
+                                                                                    preserve passivity. The notation (⋅)𝑘 represents the discrete time step 𝑘
+where [𝐿𝑘 , 𝑅𝑘 ] is the current log-interval. The boundary test at 𝜎𝑘               such that (⋅)𝑘 = (⋅)(𝑘𝑇𝑠 ), where 𝑇𝑠 is the sample time.
+induces the update                                                                      Then the cost value function 𝐽𝐶 (𝜋) in (3) estimates the tank dy-
+                 {
+                   (log 𝜎𝑘 , 𝑅𝑘 ), if accept,                                       namics 𝑥̂ 𝑡,𝑘 due to the action 𝝉 selected by the RL agent to maximise
+(𝐿𝑘+1 , 𝑅𝑘+1 ) =                                                 (30)               a generic task-specific value function (1). From the definition of√the
+                   (𝐿𝑘 , log 𝜎𝑘 ), if reject.
+                                                                                    tank energy in (12), the passivity condition in (15) becomes 𝑥̂ 𝑡 ≥ 2𝜀.
+with 𝐿0 = log 𝜎𝑚𝑖𝑛 and 𝑅0 = log 𝜎𝑚𝑎𝑥 After 𝐾 iterations, the maximal                Thus, requiring the passivity of the RL agent is equivalent to imposing
+feasible radius is found along that stochastic search path                          the constraint
+                                                                                          √          𝐽𝐶 (𝜋) ≤ 𝑑 within the optimisation problem, where
+                                                                                    𝑑 = − 2𝜀. The resulting CMDP problem can be solved via Lagrangian
+𝜎̂ ⋆ = exp(𝐿𝐾 ).                                                        (31)        optimisation (4). At this stage, estimating with sufficient accuracy 𝐸 𝑚𝑎𝑥
+Since each boundary test is random, the outcome of every bisection                  and 𝐸 𝑖𝑛𝑖 , namely, the initial tank level, is crucial. Starting from an
+step is random as well; consequently, 𝜎̂ ⋆ itself is a random variable              arbitrarily high level may result in never breaking the condition 𝐸(𝑥𝑡 ) ≤
+                                                                                    𝜀, even though the real system is practically unstable since it cannot
+𝜎̂ ⋆ ∈ R+ ,      𝜎̂ ⋆ ∼ 𝜈                                               (32)        consume so much energy in the simulation horizon. In Section 4, we
+                                                                                    propose to estimate 𝐸 𝑚𝑎𝑥 and 𝐸 𝑖𝑛𝑖 (set to the same value) starting from
+for some induced distribution 𝜈 determined by the dynamics, the
+                                                                                    the energy required by a state-of-the-art optimal controller to complete
+Lyapunov function, and the sample size 𝑁. Repeating the full bisection
+                                                                                    the task.
+with independent seeds yields a collection {𝜎̂ 𝑖⋆ }𝑀
+                                                   𝑖=1
+                                                       of i.i.d. samples from
+the distribution of 𝜎̂ ⋆ . From this empirical distribution, we choose an
+                                                                                    3.3. P-RL inference and switched controller
+empirical distribution and select a deterministic conservative threshold
+                                                                                        The designed P-RL agent acts as a force/torque control for a cyber–
+       (            )
+𝜎 = 𝜌 𝜙 {𝜎̂ 𝑖⋆ }𝑀
+                𝑖=1
+                     ,      𝜌 ∈ (0, 1],                                 (33)        physical system modelled by the dynamics defined in (7). The learned
+                                                                                    policy is such that 𝝉̄ 𝑘 = 𝜅(𝑎𝑘 ), where 𝑎𝑘 = 𝜋𝜃𝑘 and 𝜅 ∶ 𝐴 → R𝑛 is the
+where 𝜙 is a statistical functional (e.g., the empirical mean, a lower              time-invariant map projecting the RL action space to the manipulator
+quantile, or the minimum over the sample set).                                      control set and 𝜅 † ∶ R𝑛 → 𝐴 goes in the opposite direction.
+                                                                                        When employing the RL-based controller, we want the intercon-
+3.2. P-RL training                                                                  nection between the agent and manipulator to be passive, also during
+                                                                                    inference, to guarantee the closed-loop passivity and thus keep the
+   Enforcing passivity during training encourages the development                   system 2 stable. In fact, the C-RL formulation still does not guarantee
+of passive policies within a given energy budget. To achieve this,                  the passivity of the agent during inference for two reasons. Lagrangian
+we introduce the Passive Reinforcement Learning (P-RL) framework,                   optimisation solves the dual problem of the CMDP, which does not
+built upon C-RL and Lagrangian optimisation, as shown in Fig. 2. In                 guarantee by itself that the primal problem is also feasible. Moreover,
+particular, we integrate a virtual energy tank into the C-RL structure to           C-RL may only learn the passivity cost in the limited state space the
+monitor the energy flow through the controller’s power port (𝝉(𝑡), 𝒒(𝑡)).
+                                                                    ̇               agent explores during training. Hence, a trained policy is not guaran-
+This virtual energy tank for PBC operates independently of the system               teed to be passive by itself in every possible state. On the contrary, the
+and control architecture, making it well-suited for black-box controllers           passivity is guaranteed only by the closed-loop dynamics (14). This
+
+                                                                                5
+N. Piccinelli et al.                                                                                                     Robotics and Autonomous Systems 197 (2026) 105293
+
+
+becomes even more crucial when deploying an RL policy trained in                         Proof. Let 𝒙 ∈ R𝑛 be the state vector evolving under the control
+simulation to the real world. In fact, training assumes an ideal model                   law (36). Let us use as a candidate Lyapunov function the following
+of the underlying cyber–physical system, whose inaccuracy may break                      quadratic form
+the passivity constraint. As a consequence, we still have to monitor the
+tank level and enforce passivity by modulating the desired torque 𝝉(𝑡),
+                                                                     ̄                   𝑉 (𝒙) = 𝒙𝑇 𝑷 𝒙,   𝑷 = 𝑷𝑇 ≻ 0                                               (43)
+using the passivity layer in Fig. 1 with control modulation (15).                        where 𝑷 is obtained from the solution of the ARE (18). We aim to show
+    The overall control system is thus a switched system composed of                     that such a function is a global Lyapunov function, thus ensuring the
+the two controllers such that                                                            asymptotic stability of the closed-loop system. We proceed by analysing
+     {
+        −𝑲𝒙𝑘 ,     𝑉 (𝒙) ≤ 𝜎                                                             the closed-loop system dynamics when 𝒙 ∈ 𝛺. In this case, we have
+𝝉𝑘 =                                                                (36)
+        𝝎𝑘 ,       otherwise                                                             𝒙̇ = (𝐴 − 𝐵𝐾)𝒙                                                             (44)
+where the switching condition is based on (20). The stability of the
+                                                                                         and since the LQR gain is computed such that (𝐴 − 𝐵𝐾) is Hurwitz, we
+switched controller will be discussed in the following.
+                                                                                         have
+3.4. Theoretical results                                                                 𝑉̇ (𝒙) = −𝒙𝑇 𝑄𝒙 < 0,   ∀𝒙 ≠ 0                                              (45)
+
+    We now want to prove two fundamental theoretical results related                     and thus, under LQR, 𝑉 (𝒙) is strictly decreasing, ensuring asymptoti-
+to our methodology:                                                                      cally stability.
+                                                                                             Let us now consider the case when 𝒙 ∉ 𝛺. According to the reward
+         • the passivity (hence simple stability) guarantees of our P-RL archi-          map (34) and the optimality gap condition (6), the optimal P-RL action
+           tecture during inference (Fig. 1). This is a crucial result since             is passive and eventually satisfies
+           modelling inaccuracies during simulated training inevitably affect
+           the P-RL agent. Hence, it is important to guarantee that its                  𝑉 (𝒙) < 𝜎                                                                  (46)
+           behaviour will not diverge to ensure safety.                                  i.e., ∃𝑇 s.t. 𝑉 (𝒙(𝑡)) < 𝜎 ∀𝑡 > 𝑇 . Thus, when the system state falls outside
+         • the asymptotic convergence to the equilibrium of the proposed                 𝛺, the RL policy drives the system back to the basin of attraction 𝛺.
+           switched P-RL and LQR architecture, thanks to the definition of               Hence, the system cannot remain in any level set of 𝑉 (𝒙), except at
+           the basin of attraction and the switching control law explained in            𝒙 = 0. Therefore, the trajectory of 𝒙 converges asymptotically to the
+           Section 3.1.                                                                  equilibrium. □
+
+Proposition 1. The learned policy 𝜋𝜃 for the CMDP problem makes the                      4. Experimental results
+architecture in Fig. 1 passive with respect to the pair (𝝉 𝑒 (𝑡), 𝒒(𝑡)).
+                                                                  ̇
+                                                                                             The proposed methodology has been validated using two cyber–
+Proof. Consider as a storage function the total energy (at time 𝑡) of                    physical systems: a cart–pole and an UR5 serial manipulator. The
+the manipulator endowed with the energy tank as defined in (11)                          cart–pole scenario with a 2D inverted pendulum has been tested both
+𝑊 (𝑡) = (𝑡) + 𝐸(𝑥𝑡 (𝑡))                                                      (37)       in simulation using Matlab 2024b and on a real setup. The serial
+                                                                                         manipulator scenario, on the other hand, has been tested in simulation
+where  according to (8) is the stored energy in the manipulator. It is                  only to show the feasibility of the proposed approach on a larger and
+possible to write the power of the system by taking the derivative of                    more complex system. We performed the training phase on an Intel
+(37) with respect to time such that                                                      i7-8700 using an NVIDIA Quadro P4000, and the inference phase for
+ ̇ 𝑡 (𝑡)) = 𝑢𝑡 (𝑡)𝑦𝑡 (𝑡) = −𝝎(𝑡)𝒒̇ 𝑇 (𝑡)𝑦𝑡 (𝑡) = −𝒒̇ 𝑇 (𝑡)𝜅(𝜋𝜃 (𝑡))
+𝐸(𝑥                                                                           (38)       the cart–pole was performed on an Intel i5-1135G7. On the cart–pole
+                                                                                         system, we compare our C-RL methodology against two benchmarks:
+with 𝜋𝜃 (𝑡) = 𝜋𝜃𝑘 , 𝑡 ∈ [𝑘𝑇 𝑠, (𝑘 + 1)𝑇 𝑠]. Considering the power balance (9)
+                                                                                         RL the agent uses the same reward function (34), but neglecting the
+                                                                                               tank state 𝑥𝑡,𝑘 and not including the passivity constraint during
+𝑊̇ (𝑡) ≤ 𝒒̇ 𝑇 (𝑡)𝜅(𝜋𝜃 (𝑡)) − 𝒒̇ 𝑇 (𝑡)𝜅(𝜋𝜃 (𝑡)) + 𝒒̇ 𝑇 (𝑡)𝝉 𝑒 (𝑡)              (39)
+                                                                                               learning;
+hence
+     𝑡                      𝑡                                                            ES the local LQR controller is combined with a model-based energy-
+         𝑊̇ (𝜏)𝑑𝜏 ≤             𝒒̇ 𝑇 (𝑠)𝝉 𝑒 (𝑠)𝑑𝑠                             (40)             based swing-up method [42].
+∫0                     ∫0
+and thus                                                                                     In the following, we will first evaluate the performance at training
+                                𝑡
+                                     𝑇                                                   and inference time of the cart–pole, both in simulation and on the real
+𝑊 (𝑡) − 𝑊 (0) ≤                     𝒒̇ (𝑠)𝝉 𝑒 (𝑠)𝑑𝑠                           (41)
+                        ∫0                                                               system. Then we will show the adaptation of the proposed method to
+which corresponds to the passivity condition of the P-RL controller.            □        work with a simulated 6-DOF serial manipulator.
+
+   Using PBC with discrete-time systems may introduce inaccuracies in                    4.1. The cart–pole system
+energy monitoring and potentially lead to a loss of passivity. However,
+as in [8], by assuming constant forces in the sampling time, (41) is                        The cart–pole scenario represents a 2-DOF instance of a generic
+equivalent to
+                                                                                         robotic manipulator described by (14), with only one actuated joint at
+                                               (𝑘+1)𝑇𝑠                                   the cart, see Fig. 3. Let
+𝑊 ((𝑘 + 1)𝑇𝑠 ) − 𝑊 (𝑘𝑇𝑠 ) ≤                              𝒒̇ 𝑇 (𝑠)𝝉 𝑒 (𝑠)𝑑𝑠.   (42)           [ ]
+                                           ∫𝑘𝑇𝑠
+                                                                                              𝑥
+                                                                                         𝒒=                                                               (47)
+The asymptotic convergence of our overall architecture is proved by                           𝛼
+the following theorem.
+                                                                                         be the vector of the generalised coordinates (pole angle and cart
+                                                                                         displacement), 𝒒 ∈  ⊂ R2 , and let 𝐹 ∈  ⊂ R be the linear force
+Theorem 1. The switching control architecture, with the basin of attraction              applied on the cart. The force is converted to the control input as
+defined by the set 𝛺 according to (20), makes the closed-loop system                                    [   ]𝑇
+asymptotically stable to the equilibrium 𝒙 = 𝟎.                                          𝝉̄ 𝑘 = 𝜅(𝑎𝑘 ) = 𝐹 0 .                                               (48)
+
+                                                                                     6
+N. Piccinelli et al.                                                                                                 Robotics and Autonomous Systems 197 (2026) 105293
+
+
+
+
+Fig. 3. The cart–pole scenario used to validate the proposed passive RL
+controller. The command force is 𝐹 , the mass of the cart is 𝑀, the mass of
+the pendulum is 𝑚 and 𝐼 denotes its inertia, 𝑙 is the length of the pole, 𝛼 is
+the pole angle, and 𝑥 is the cart displacement.
+
+
+
+The mechanical parameters of our real setup in Fig. 6 are the following.
+The viscous friction of the pole and the cart are estimated to be 𝐹𝑝𝑣 =
+0.01 N s rad−1 and 𝐹𝑐𝑣 = 5 N s m−1 , respectively, while the mass of the
+cart and the pole are 150 g and 80 g. The pendulum length is 21.5 cm;
+we assume constant density to easily derive the centre of mass and the
+moment of inertia. These mechanical parameters are used to linearise
+the cart–pole system for designing the LQR controller.
+    The cart can move on a linear guide with maximum length 𝑥max ,
+and the force 𝐹 is limited such that
+
+ = {𝐹 ∣ −𝐹 max ≤ 𝐹 ≤ 𝐹 max }                                            (49)
+
+with    𝐹 max= 15 N. We formulate our problem as a CMDP, where                       Fig. 4. Training results over the episodes (mean ± std. dev.) for the C-RL (in
+                                                                                     red) and RL (in grey) policies. (a) the average cumulative reward per step,
+𝐴 = {𝑎𝑘 ∈  } is the set of possible actions 𝑎𝑘 and 𝑆 is the set of states
+                                                                                     (b) the remaining amount of energy 𝑇 (𝑥𝑡 ) at the end of each episode. (For
+𝑠𝑘 at time 𝑘
+                                                                                     interpretation of the references to colour in this figure legend, the reader is
+     [                                      ]𝑇
+𝑠𝑘 = sin(𝛼𝑘 ) cos(𝛼𝑘 ) 𝛼̇ 𝑘 𝑥𝑘 𝑥̇ 𝑘 𝑥𝑡,𝑘 .                            (50)           referred to the web version of this article.)
+
+
+4.2. Training results
+                                                                                     4.3. Simulation results
+   During training in simulation, we replicated the physical constraints
+                                                                                         We evaluated the best agents in inference using RL and C-RL and
+of our real setup. Hence, the episodes were pruned if the cart went
+                                                                                     the ES baseline in simulation to assess the performance at stabilising the
+outside the linear guide length of the real setup
+                                                                                     cart–pole at 𝒙 = 𝟎. Here, we introduced the switching mechanism to the
+        1                                                                            local LQR controller. As shown in Fig. 5, all methodologies were able to
+|𝑥𝑘 | −   𝑥   > 0,                                                   (51)
+        2 max                                                                        stabilise the system. However, the advantage of C-RL vs. ES is evident
+with 𝑥max = 40 cm for our experimental setup. It is worth highlighting               in Figs. 5(a)–5(c)–5(d). The cart motion range, shown in Fig. 5(a), was
+that the proposed scheme does not implement an early stop due to tank                consistently within the maximum range 𝑥max = 40 cm when the RL and
+depletion to let the agent learn the cost critic properly. The energy                C-RL controllers were used. This is not the case for the ES controller,
+tank needs to be initialised with a certain amount of energy to employ               where the maximum displacement of the cart reached almost 1 metre
+PBC properly. We followed a constructive way of setting the initial                  of distance from the centre.
+energy in the tank based on the estimated energy consumption [34].                       Fig. 5(c) shows the overall command force profile to the cart. Our
+So, we defined the episode length and the tank parameters 𝐸 max and                  C-RL methodology showed command peak forces only at the beginning
+𝐸 ini based on the energy consumption of the ES model-based control                  of the task (within 1 s from the start), while RL and ES apply higher
+scheme. The value for the initialisation of the energy tank resulted in              (potentially dangerous) force commands more persistently. This is also
+𝑥𝑡 = 25, leading to an initial energy budget of 312 J. The learning rate             evident from the evolution of the energy tank state variable 𝑥𝑡 , shown
+for the actor and the critics was set to 0.001. We trained all the agents            in Fig. 5(d), where the C-RL architecture was the one accomplishing
+for 600 episodes over random seeds and used the average reward per                   the task with the least amount of energy. This demonstrated the effect
+step as a more representative metric to select the best agent. During                of training the agent using the passivity constraint and having the
+training, we remark that the switching to LQR was not enabled.                       energy tank level in the observation. It is worth mentioning that the
+    Fig. 4 shows the evolution of the training curve across episodes,                energy tank is monitoring the energy only if the reinforcement learning
+comparing RL (green) vs. C-RL (red). In Fig. 4(a), the average reward                controller is active, since its PBC action is not required when the cart
+per step, computed as the cumulative reward divided by the steps                     pole is inside the basin of attraction, i.e., under the LQR control.
+taken in the episode, shows that C-RL converges slightly faster to the
+optimal policy than RL, thanks to tank observation helping in the initial            4.4. Real setup results
+exploration phase. Fig. 5(d) shows no significant difference between
+the energy depleted by RL and C-RL during training. However, in the                     To verify the effectiveness of the proposed methodology, we eval-
+next sections, we will show the crucial advantages of our methodology                uated C-RL, RL and ES architectures with the switching criterion pro-
+at inference time, where energy awareness results in better and more                 posed in Section 3.3 in a real setup. The experimental setup, shown
+efficient task completion.                                                           in Fig. 6, was composed of a custom-made inverted pendulum system
+
+                                                                                 7
+N. Piccinelli et al.                                                                                                      Robotics and Autonomous Systems 197 (2026) 105293
+
+
+                                                                                         Table 1
+                                                                                         Hardware components and software environment for the low-level controller
+                                                                                         used for the experimental setup.
+                                                                                          Component                                  Description
+                                                                                          Motor                                      Pololu HP #4842 9.68:1 gearbox
+                                                                                          Motor controller                           Maxon Motors ESCON 50/5 #409510
+                                                                                          Cart encoder                               Quadrature 48 CPR
+                                                                                          Pole encoder                               Baumer BMMH 30 SSI
+                                                                                          Microcontroller                            STM32 Nucleo-F767ZI
+                                                                                          Firmware                                   Zephyr RTOS-based firmware
+
+
+
+
+Fig. 5. A comparison of the system evolution in simulation with the best
+trained C-RL (in blue), RL (in orange) policies and the ES controller (in yellow).
+(a) position of the cart; (b) angular position of the pole; (c) command force
+of the switched controller; (d) energy tank state 𝑥𝑡 (the plot did not show the
+actual energy 12 𝑥2𝑡 since it highlights the tank depletion). (For interpretation
+of the references to colour in this figure legend, the reader is referred to the
+web version of this article.)
+
+
+
+
+                                                                                         Fig. 7. Stabilisation results on the real setup controlled with the best trained
+                                                                                         C-RL (in blue), RL (in orange) policies and ES controller (in yellow). (a)
+                                                                                         position of the cart; (b) angular position of the pole; (c) command force of
+                                                                                         the switched controller; (d) the energy level in the tank 𝑇 (𝑥𝑡 ) = 12 𝑥2𝑡 . (For
+                                                                                         interpretation of the references to colour in this figure legend, the reader is
+                                                                                         referred to the web version of this article.)
+
+
+
+                                                                                             In Fig. 7, we report the stabilisation results. As a first key result,
+                                                                                         the RL policy and the C-RL policy were both able to stabilise the
+                                                                                         real cart–pole system. Indeed, for both, the cart displacement did not
+                                                                                         converge to 0 (Fig. 7(a)) while the pendulum converged to the desired
+Fig. 6. The cart–pole experimental setup. The system is composed of a linear
+                                                                                         configuration in a similar way (Fig. 7(b)). Moreover, as shown in
+guide and a 3D-printed pole. The system is controlled using a brushed DC
+                                                                                         Fig. 7(a), the cart position displacement induced by C-RL (blue) was
+motor interfaced with an STM microcontroller.
+                                                                                         similar to RL, about 20 cm. Similarly to the simulation results, the ES
+                                                                                         controller (yellow) was able to stabilise the cart–pole, but with a larger
+                                                                                         motion. Moreover, from Fig. 7(b), C-RL stabilises much faster (less
+controlled via ROS 2 (Robot Operating System). The motor was a
+                                                                                         than 3 s) with respect to ES (5 s). Fig. 7(d) shows that all architectures
+brushed DC model controlled via a current loop. It is equipped with
+                                                                                         eventually consumed the whole amount of available energy. However,
+a relative encoder and a gearbox, while the pole angle was measured
+                                                                                         we remark that our C-RL architecture is the only one guaranteeing
+using an absolute encoder. The electronics consist of a microcontroller                  passivity (hence safe non-divergence) according to the passivity layer
+running a Zephyr-based firmware and interfaced with ROS 2 through                        in Fig. 1 and Proposition 1. This will be evidenced especially in the
+Ethernet communication. A detailed description of the hardware is                        following disturbance rejection tests. Finally, Fig. 7(c) shows that all
+available in Table 1. The host machine was running two ROS nodes:                        architectures applied noisy command forces to the cart. This is due
+the first one updating the current cart–pole system state and then                       to the inaccuracy in the estimation of the real physical parameters (in
+sending the desired force command to the microcontroller (bridge                         particular, the stiction coefficient), hence the sim-to-real gap.
+node) through the socket connection. The second one, implementing                            We now report a detailed analysis of the C-RL behaviour in the real
+the switched control scheme (controller node). We performed two                          environment in Fig. 8, where the pendulum was perturbed inside the
+different experiments: (i) stabilisation at 𝒙 = 𝟎, to assess the robustness              estimated basin of attraction 𝛺. Pink and green shaded areas represent
+to the uncertain estimation of physical parameters in a real cyber–                      the regions where the C-RL and LQR operate, respectively. At about 7 s
+physical system sim-to-real gap; (ii) disturbance rejection, where the pole              the controller switched from C-RL to LQR, since the Lyapunov function
+is suddenly moved away from the equilibrium configuration. During                        (Fig. 9) went below the threshold 𝜎. Once the LQR took over, the system
+the experimental evaluation, we used 𝐹 max = 20 N.                                       remained in the basin of attraction. In between 12 s to 30 s, an external
+
+                                                                                     8
+N. Piccinelli et al.                                                                                                  Robotics and Autonomous Systems 197 (2026) 105293
+
+
+
+
+Fig. 8. Disturbance rejection results on the real setup of the best learned C-RL policy on the real cart–pole system, the red and green shaded areas represent the
+action of the C-RL agent and the LQR, respectively. (a,b) position and velocity of the cart; (c) command force to the cart using the switched controller; (d,e) the
+position and velocity of the pendulum; (f) stored energy in the tank 𝑇 (𝑥𝑡 ) = 12 𝑥2𝑡 . Pink and green shaded regions represent the regions where the C-RL and LQR
+operate, respectively. (For interpretation of the references to colour in this figure legend, the reader is referred to the web version of this article.)
+
+
+
+
+                                                                                        Fig. 10. A visualisation of the initial and final configuration we used for
+Fig. 9. The evolution of the Lyapunov function during the experimental                  testing the proposed methodology in the manipulator scenario.
+evaluation on the real setup of the best C-RL policy. Pink and green shaded
+regions represent the regions where the C-RL and LQR operate, respectively.
+(For interpretation of the references to colour in this figure legend, the reader       4.5. The serial manipulator system
+is referred to the web version of this article.)
+
+                                                                                            The serial manipulator model we used was a 6-DOF fully actuated
+                                                                                        UR5 robot, with 𝒒 ∈  ⊂ R𝑛 and 𝒒̇ ∈ R𝑛 , with 𝑛 = 6, being the joint
+disturbance was applied to the pendulum, pushing it away from the                       positions and velocities, respectively. The robot was controlled via joint
+equilibrium multiple times. The state of the system remained in 𝛺,                      torques 𝝉 ∈  ⊂ R𝑛 . Similarly to the cart–pole, we linearised the
+until a new disturbance came in action both from an external human                      manipulator’s dynamic model, using the same methodology adopted
+interaction or inaccuracies in the real model, at 12 s, 16 s, 20 s, 25 s and            in [43], around an equilibrium configuration 𝒒 𝑡 for designing the LQR
+30 s. Thus, the LQR control was able to keep the cart position (Fig. 8(a))              controller. The initial and final configurations are shown in Fig. 10. We
+and pole angle (Fig. 8(d)) stable. This behaviour was visible in Fig.                   enforced the joint torque limits according to the UR datasheet, and we
+9, where every time the Lyapunov function grew above 𝜎 caused the                       defined, as before, 𝐴 = {𝑎𝑘 ∈  } and the set of states 𝑆 at time 𝑘 as
+system to switch back to the C-RL policy. However, at 30 s the system                        [            ]𝑇
+received a large disturbance pushing the energy tank depletion (Fig.                    𝑠𝑘 = 𝒒 𝑇 𝒒̇ 𝑇 𝑥𝑡,𝑘 .                                                  (52)
+8(f)), which due to the passivity layer in Fig. 1 set the command force                 As for the cart–pole, the episodes were pruned if the robot reached the
+to zero (Fig. 8(c)), hence the cart and pole velocities (Figs. 8(b)–8(e)),              joint position limits. In this scenario, the energy budget was computed
+letting the system evolve in free motion without converging to the                      by running a simple PD controller for reaching the desired configura-
+equilibrium anymore. This analysis proved the key importance of the                     tion. The initial budget for the energy tank has been set to 𝑥𝑡 = 500,
+passivity layer (see Proposition 1): even in the presence of modelling                  while the learning rate for the actor and critics was set to 0.0005. We
+errors on the real cyber–physical system, our control architecture was                  trained the agent for 2000 episodes, and as before, we used the average
+able to reject small disturbances which keep the state in the basin                     reward per step to select the best agent. In Fig. 11, we reported the
+of attraction, thanks to the asymptotic convergence guarantees of the                   behaviour of the best-trained policy using the proposed method applied
+LQR actions. When the disturbance grew too much, the system still                       to the serial manipulator. The transition between the C-RL and the LQR
+remained safe, thanks to the simple stability guaranteed by PBC. In                     happened at 1.5 s, and as shown in Fig. 11(c), the command torques
+such a situation, by feeding back an energy budget to the controller,                   after the transition converged to the equilibrium torques necessary to
+the C-RL would stabilise the system again.                                              compensate for the gravity. In Fig. 11(a), the evolution of the joint
+
+                                                                                    9
+N. Piccinelli et al.                                                                                                 Robotics and Autonomous Systems 197 (2026) 105293
+
+
+
+
+Fig. 11. Stabilisation of a 6-DOF manipulator in simulation with the best trained C-RL. (a) joint positions; (b) joint velocities; (c) command torques of the
+switched controller; (d) energy tank state 𝑥𝑡 .
+
+
+positions over time is shown, and together with Fig. 11(b) shows                  Declaration of competing interest
+the overall stabilisation of the system once it reached the desired
+equilibrium configuration. Finally, in Fig. 11(d), the evolution of the               The authors declare that they have no known competing finan-
+energy tank is shown. The policy has been trained with the energy                 cial interests or personal relationships that could have appeared to
+constraint activated, and the learned policy successfully accomplishes            influence the work reported in this paper.
+the task without tank depletion.
+                                                                                  Appendix A. Supplementary data
+5. Conclusions
+                                                                                      Supplementary material related to this article can be found online
+    In this paper, we proposed a novel switched control architecture
+                                                                                  at https://doi.org/10.1016/j.robot.2025.105293.
+that integrates passive reinforcement learning with optimal control to
+ensure safe convergence in cyber–physical systems and robotic manip-
+                                                                                  Data availability
+ulators. Our approach employs a constrained Markov Decision Process
+(CMDP) equipped with a virtual energy tank to enforce passivity dur-
+ing the learning phase and guarantee simple stability (hence safe                    Data will be made available on request.
+non-divergence) at inference time. A Lyapunov-based switching mech-
+anism is incorporated to guarantee asymptotic stability through Linear
+                                                                                  References
+Quadratic Regulation (LQR). Crucially, our methodology requires min-
+imal plant knowledge based solely on the Lyapunov function defined
+                                                                                   [1] N. Akalin, A. Loutfi, Reinforcement learning approaches in social robotics,
+for the linearised system at the equilibrium and the model-free tank                   Sensors 21 (4) (2021) 1292.
+and C-RL approaches. We demonstrated the effectiveness of our method               [2] W. Zhao, J.P. Queralta, T. Westerlund, Sim-to-real transfer in deep reinforce-
+on an underactuated cart–pole system, an instance of a 2-DOF ma-                       ment learning for robotics: a survey, in: 2020 IEEE Symposium Series on
+nipulator, both in simulation and on a real setup. We also tested the                  Computational Intelligence, SSCI, IEEE, 2020, pp. 737–744.
+                                                                                   [3] J. Garcıa, F. Fernández, A comprehensive survey on safe reinforcement learning,
+generality of our approach, studying the stability of a simulated 6-DOF
+                                                                                       J. Mach. Learn. Res. (2015).
+robotic manipulator. We compared against a state-of-the-art model-                 [4] A. Van der Schaft, L2-Gain and Passivity Techniques in Nonlinear Control,
+based controller based on ES and RL with no tank. Our approach                         Springer, 2000.
+performs better in simulation tests, with minimal cart displacement,               [5] S. Arimoto, S. Kawamura, F. Miyazaki, Convergence, stability and robustness
+energy consumption and faster convergence. In the real experiments,                    of learning control schemes for robot manipulators, in: Proceedings of the
+                                                                                       International Symposium on Robot Manipulators on Recent Trends in Robotics:
+the tank observation and constraint allow C-RL to overcome the mod-
+                                                                                       Modeling, Control and Education, 1986.
+elling inaccuracies of the plant due to the inevitable sim-to-real gap.            [6] F. Dimeas, N. Aspragathos, Online stability in human-robot cooperation with
+Moreover, the use of the energy tank during inference guarantees                       admittance control, IEEE Trans. Haptics 9 (2) (2016) 267–278.
+simple stability when large external disturbances are applied to the               [7] S. Massaroli, M. Poli, F. Califano, J. Park, A. Yamashita, H. Asama, Optimal
+system, where the local LQR controller can only compensate for small                   energy shaping via neural approximators, SIAM J. Appl. Dyn. Syst. 21 (3) (2022)
+                                                                                       2126–2147.
+perturbations.
+                                                                                   [8] R. Zanella, G. Palli, S. Stramigioli, F. Califano, Learning passive policies with
+    Future work will extend this framework to more complex robotic                     virtual energy tanks in robotics, IET Control Theory Appl. (2024).
+tasks and investigate alternative optimal control strategies to further            [9] R. Zanella, F. Califano, C. Secchi, S. Stramigioli, Learning passive policies, in:
+enhance safety and performance. For instance, these include a predic-                  European Robotics Forum, Springer, 2024, pp. 338–343.
+tive tank refilling strategy to relax the initial assumption of the energy        [10] A. Stooke, J. Achiam, P. Abbeel, Responsive safety in reinforcement learning
+                                                                                       by pid lagrangian methods, in: International Conference on Machine Learning,
+budget for the task [44]. Also, we will explore better control strategies
+                                                                                       PMLR, 2020, pp. 9133–9143.
+to limit possible command discontinuities induced by our switched                 [11] S. Zoboli, V. Andrieu, D. Astolfi, G. Casadei, J.S. Dibangoye, M. Nadri, Reinforce-
+control system.                                                                        ment learning policies with local LQR guarantees for nonlinear discrete-time
+                                                                                       systems, in: 2021 60th IEEE Conference on Decision and Control, CDC, IEEE,
+CRediT authorship contribution statement                                               2021, pp. 2258–2263.
+                                                                                  [12] B.D. Anderson, J.B. Moore, Optimal Control: Linear Quadratic Methods, Courier
+                                                                                       Corporation, 2007.
+   Nicola Piccinelli: Writing – review & editing, Writing – original              [13] S. Paternain, L. Chamon, M. Calvo-Fullana, A. Ribeiro, Constrained reinforcement
+draft, Visualization, Validation, Software, Methodology, Investigation,                learning has zero duality gap, Adv. Neural Inf. Process. Syst. 32 (2019).
+Formal analysis, Data curation, Conceptualization. Daniele Meli: Writ-            [14] C.F. Hayes, R. Rădulescu, E. Bargiacchi, J. Källström, M. Macfarlane, M.
+ing – review & editing, Writing – original draft, Visualization, Val-                  Reymond, T. Verstraeten, L.M. Zintgraf, R. Dazeley, F. Heintz, et al., A practical
+                                                                                       guide to multi-objective reinforcement learning and planning, Auton. Agents
+idation, Software, Methodology, Formal analysis, Conceptualization.
+                                                                                       Multi-Agent Syst. 36 (2022).
+Enrico Bonoldi: Validation, Software, Data curation. Riccardo Mu-                 [15] Y. Du, J.-q. Li, X.-l. Chen, P.-y. Duan, Q.-k. Pan, Knowledge-based reinforcement
+radore: Writing – review & editing, Supervision, Resources, Project                    learning and estimation of distribution algorithm for flexible job shop scheduling
+administration, Formal analysis, Conceptualization.                                    problem, IEEE Trans. Emerg. Top. Comput. Intell. (2022).
+
+
+                                                                             10
+N. Piccinelli et al.                                                                                                                   Robotics and Autonomous Systems 197 (2026) 105293
+
+
+[16] S. Munikoti, D. Agarwal, L. Das, M. Halappanavar, B. Natarajan, Challenges                    [30] F. Benzi, F. Ferraguti, G. Riggio, C. Secchi, An energy-based control architecture
+     and opportunities in deep reinforcement learning with graph neural networks:                       for shared autonomy, IEEE Trans. Robotics 38 (6) (2022).
+     A comprehensive review of algorithms and applications, IEEE Trans. Neural                     [31] F. Loschi, N. Piccinelli, D. Dall’Alba, R. Muradore, P. Fiorini, C. Secchi, An opti-
+     Networks Learn. Syst. (2023).                                                                      mized two-layer approach for efficient and robustly stable bilateral teleoperation,
+[17] B. Thananjeyan, A. Balakrishna, S. Nair, M. Luo, K. Srinivasan, M. Hwang,                          in: 2021 IEEE International Conference on Robotics and Automation, ICRA, IEEE,
+     J.E. Gonzalez, J. Ibarz, C. Finn, K. Goldberg, Recovery rl: Safe reinforcement                     2021, pp. 12449–12455.
+     learning with learned recovery zones, IEEE Robotics Autom. Lett. 6 (3) (2021)                 [32] N. Piccinelli, R. Muradore, A bilateral teleoperation with interaction force
+     4915–4922.                                                                                         constraint in unknown environment using non linear model predictive control,
+[18] H. Chen, C. Liu, Safe and sample-efficient reinforcement learning for clustered                    Eur. J. Control 62 (2021) 185–191.
+     dynamic environments, IEEE Control Syst. Lett. 6 (2021) 1928–1933.                            [33] N. Piccinelli, R. Muradore, Linearized virtual energy tank for passivity-based
+[19] S. Christen, S. Stevšić, O. Hilliges, Guided deep reinforcement learning of control                bilateral teleoperation using linear MPC, IEEE Trans. Robotics (2025).
+     policies for dexterous human-robot interaction, in: 2019 International Conference             [34] C. Schindlbeck, S. Haddadin, Unified passivity-based cartesian force/impedance
+     on Robotics and Automation, ICRA, IEEE, 2019, pp. 2161–2167.                                       control for rigid and flexible joint robots via task-energy tanks, in: 2015 IEEE
+[20] A. Pore, E. Tagliabue, M. Piccinelli, D. Dall’Alba, A. Casals, P. Fiorini, Learning                International Conference on Robotics and Automation, ICRA, IEEE, 2015, pp.
+     from demonstrations for autonomous soft-tissue retraction, in: 2021 International                  440–447.
+     Symposium on Medical Robotics, ISMR, IEEE, 2021, pp. 1–7.                                     [35] I. Grondman, L. Busoniu, G.A. Lopes, R. Babuska, A survey of actor-critic
+[21] G. Mazzi, D. Meli, A. Castellini, A. Farinelli, Learning logic specifications for soft             reinforcement learning: Standard and natural policy gradients, IEEE Trans. Syst.
+     policy guidance in POMCP, in: Proceedings of the 2023 International Conference                     Man Cybern. Part C (Appl. Rev.) 42 (6) (2012) 1291–1307.
+     on Autonomous Agents and Multiagent Systems, 2023, pp. 373–381.                               [36] T.P. Lillicrap, J.J. Hunt, A. Pritzel, N. Heess, T. Erez, Y. Tassa, D. Silver, D.
+[22] D. Meli, A. Castellini, A. Farinelli, Learning logic specifications for policy                     Wierstra, Continuous control with deep reinforcement learning, 2015, arXiv
+     guidance in POMDPs: an inductive logic programming approach, J. Artificial                         preprint arXiv:1509.02971.
+     Intelligence Res. 79 (2024).                                                                  [37] B. Siciliano, L. Sciavicco, L. Villani, G. Oriolo, Robotics: Modelling, Planning and
+[23] A. Wachi, Y. Sui, Safe reinforcement learning in constrained Markov decision                       Control, first ed., Springer Publishing Company, Incorporated, 2008.
+     processes, in: International Conference on Machine Learning, PMLR, 2020, pp.                  [38] B. Brogliato, R. Lozano, B. Maschke, O. Egeland, et al., Dissipative systems
+     9797–9806.                                                                                         analysis and control, Theory Appl. 2 (2007) 2–5.
+[24] D. Kamran, T.D. Simãor, Q. Yang, C.T. Ponnambalam, J. Fischer, M.T. Spaan,                    [39] S. Stramigioli, C. Secchi, A.J. van der Schaft, C. Fantuzzi, Sampled data systems
+     M. Lauer, A modern perspective on safe automated driving for different traffic                     passivity and discrete Port-Hamiltonian systems, IEEE Trans. Robotics 21 (4)
+     dynamics using constrained reinforcement learning, in: 2022 IEEE 25th Interna-                     (2005) 574–587.
+     tional Conference on Intelligent Transportation Systems, ITSC, IEEE, 2022, pp.                [40] F. Ferraguti, N. Preda, A. Manurung, M. Bonfe, O. Lambercy, R. Gassert,
+     4017–4023.                                                                                         R. Muradore, P. Fiorini, C. Secchi, An energy tank-based interactive control
+[25] R. Kamalapurkar, P. Walters, W.E. Dixon, Model-based reinforcement learning                        architecture for autonomous and teleoperated robotic surgery, IEEE Trans.
+     for approximate optimal regulation, Automatica 64 (2016) 94–104.                                   Robotics 31 (5) (2015).
+[26] T. Westenbroek, F. Castaneda, A. Agrawal, S. Sastry, K. Sreenath, Lyapunov                    [41] H. Khalil, Control Systems: An Introduction, Michigan Publishing Services, 2023.
+     design for robust and efficient robotic reinforcement learning, in: Conference                [42] K. Furuta, M. Yamakita, S. Kobayashi, Swing up control of inverted pendulum, in:
+     on Robot Learning, PMLR, 2023, pp. 2125–2135.                                                      Proceedings IECON’91: 1991 International Conference on Industrial Electronics,
+[27] Y. Chow, O. Nachum, E. Duenez-Guzman, M. Ghavamzadeh, A Lyapunov-based                             Control and Instrumentation, IEEE, 1991, pp. 2193–2198.
+     approach to safe reinforcement learning, Adv. Neural Inf. Process. Syst. 31                   [43] N. Piccinelli, R. Muradore, Interaction force constraints for position-controlled
+     (2018).                                                                                            manipulator using linear MPC, in: 2023 21st International Conference on
+[28] T.A. Johansen, Computation of Lyapunov functions for smooth nonlinear systems                      Advanced Robotics, ICAR, IEEE, 2023, pp. 176–182.
+     using convex optimization, Automatica 36 (11) (2000) 1617–1626.                               [44] D. Sacerdoti, F. Benzi, C. Secchi, A reinforcement learning-based control strategy
+[29] B. Capelli, C. Secchi, L. Sabattini, Passivity and control barrier functions:                      for robust interaction of robotic systems with uncertain environments, in: 2024
+     optimizing the use of energy, IEEE Robotics Autom. Lett. 7 (2) (2022) 1356–1363.                   IEEE International Conference on Robotics and Automation, ICRA, IEEE, 2024,
+                                                                                                        pp. 5788–5794.
+
+
+
+
+                                                                                              11
+

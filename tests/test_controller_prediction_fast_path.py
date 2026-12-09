@@ -92,3 +92,20 @@ def test_invalid_tick_counts_are_still_rejected(updates):
     c = controller()
     with pytest.raises(ValueError, match='positive integer'):
         c.predict_reachable_position(np.zeros(6), np.ones(6), .008, updates)
+
+
+def test_scalar_blend_and_cached_ticks_match_original_numpy_clipping():
+    from rl_risk_sac.envs.joint_motion_controller import _blend_tick
+    def original(s):
+        s = float(np.clip(s, 0., 1.))
+        return 6. * s**5 - 15. * s**4 + 10. * s**3
+    for s in [-np.inf, -1., -0., 0., .2, .9999999, 1., np.inf, np.nan]:
+        np.testing.assert_array_equal(BoundedJointMotionController._quintic_smoothstep(s), original(s))
+    for dt, duration in [(.008, .4), (.01, .23), (.003, .1)]:
+        elapsed = 0.
+        for _ in range(150):
+            expected = min(elapsed + dt, duration)
+            actual, alpha = _blend_tick(elapsed, dt, duration)
+            assert actual == expected
+            assert alpha == original(expected / duration)
+            elapsed = actual

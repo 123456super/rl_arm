@@ -1,0 +1,37 @@
+# New, explicit scene semantics. Existing archived experiment configs are unchanged.
+includes:
+  - paper_s1_shape_count_mix_resume10m.yaml
+
+thesis:
+  stage: s1
+  scene_sample_max_attempts: 8
+  obstacle_surface_clearance_min_m: 0.05
+  # Fractions refer to actual Base TCP arc length (joint arc if TCP barely moves).
+  generalization_scenes:
+    enabled: true
+    reference_checkpoint: outputs/base_models/s2_target_linear_structure_mix_rl_gate/scene_reference/motion_policy.pt
+    static_path_count_probabilities: {0: 0.20, 1: 0.60, 2: 0.20}
+    path_fraction_range: [0.30, 0.70]
+    sequential_fraction_gap: 0.10
+    background_clearance_m: 0.03
+    motion_types: {crossing: 0.50, approaching: 0.25, detour_intrusion: 0.25}
+    motion_amplitude_range_m: [0.08, 0.20]
+    # Local backtracking budget; an empty-layout failure immediately resamples the goal.
+    max_layout_attempts: 4
+    max_object_attempts: 160
+    max_motion_attempts: 24
+  path_scene_base_validation:
+    enabled: false
+  dynamic_obstacle_count: 1
+  dynamic_active_count: 1
+  dynamic_composition_pairing: false
+  dynamic_obstacle_spacing: synchronized
+  dynamic_endpoint_clearance_scope: current
+  # Peak, not constant speed: the retained motion is sinusoidal translation.
+  obstacle_speed: 0.05
+  hybrid_static_obstacle_count_probabilities: {0: 0.05, 1: 0.10, 2: 0.20, 3: 0.25, 4: 0.40}
+
+train:
+  # Legacy prefetch performs its own, different Base filter. Do not stack them.
+  scene_prefetch:
+    enabled: false

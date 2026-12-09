@@ -272,6 +272,38 @@ class EnvelopeDistanceQuery:
             ))
         return results
 
+    def closest_points_many(self, envelopes: Sequence[EnvelopeState], obstacles) -> list:
+        """All obstacle rows share one envelope preparation and native call."""
+        if not obstacles:
+            return []
+        batch_size = max(1, self.max_cached_shapes - len(envelopes))
+        if len(obstacles) > batch_size:
+            return [row for start in range(0, len(obstacles), batch_size)
+                    for row in self.closest_points_many(envelopes, obstacles[start:start + batch_size])]
+        # Reserve all shape IDs before creating them; a cache reset must not
+        # invalidate IDs already passed to the native batch.
+        client = self._prepare(len(envelopes) + len(obstacles))
+        geometry = tuple(self._envelope_geometry(e) for e in envelopes)
+        shapes = [self._shape(item[0]) for item in geometry]
+        boxes = [(self._obstacle_shape(kind, half), position, quaternion)
+                 for position, half, quaternion, kind in obstacles]
+        distances, points = p.convexShapeClosestPointsMany(
+            geometry, shapes, boxes, physicsClientId=client)
+        rows = []
+        for row_distances, row_points in zip(distances, points, strict=True):
+            contacts = []
+            for distance, fromto in zip(row_distances, row_points, strict=True):
+                if distance >= 100.:
+                    raise RuntimeError('convex envelope/OBB query returned no closest points')
+                # Match the scalar interface's normal normalization, including
+                # zero distance and penetration. Avoid its unused point tuple.
+                vector = fromto[3:] - fromto[:3]
+                normal = -vector / distance if abs(distance) > 1.e-12 else np.array([0., 0., 1.])
+                normal /= max(np.linalg.norm(normal), 1.e-12)
+                contacts.append((fromto[:3].copy(), fromto[3:].copy(), -normal, float(distance)))
+            rows.append(contacts)
+        return rows
+
     def close(self) -> None:
         if self.client_id is not None and p.isConnected(self.client_id):
             p.disconnect(self.client_id)
