@@ -1,0 +1,16 @@
+{
+  "format": "ur5_obstacles_v1",
+  "mode": "static",
+  "frame": "ur_base",
+  "sequence": 0,
+  "obstacles": [
+    {
+      "id": "example_box_replace_with_measurement",
+      "kind": "box",
+      "position_m": [-0.50, -0.15, 0.10],
+      "quaternion_xyzw": [0.0, 0.0, 0.0, 1.0],
+      "half_extents_m": [0.04, 0.04, 0.10],
+      "dynamic": false
+    }
+  ]
+}

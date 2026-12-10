@@ -107,18 +107,23 @@ def candidate_features(
     q, velocity = env.robot.joint_state_exact()
     lower, upper = env.effective_joint_position_limits()
     cs = controller._state_snapshot()
+    normalization = env.config['thesis'].get('gate_input_motion_normalization')
+    velocity_scale = (controller.velocity_limits if normalization is None else
+                      np.asarray(normalization['joint_velocity_limits_rad_s']))
+    acceleration_scale = (controller.acceleration_limits if normalization is None else
+                          np.asarray(normalization['joint_acceleration_limits_rad_s2']))
     scales = [
-        controller.velocity_limits,
-        controller.acceleration_limits,
-        controller.velocity_limits,
-        controller.velocity_limits,
-        controller.velocity_limits,
-        controller.velocity_limits,
+        velocity_scale,
+        acceleration_scale,
+        velocity_scale,
+        velocity_scale,
+        velocity_scale,
+        velocity_scale,
     ]
     state = np.concatenate(
         [
             2 * (q - lower) / (upper - lower) - 1,
-            velocity / controller.velocity_limits,
+            velocity / velocity_scale,
             raw[22:25],
             raw[25:28] / np.pi,
             *[v / scale for v, scale in zip(cs[:6], scales, strict=True)],

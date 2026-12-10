@@ -74,6 +74,9 @@ def command(out, manifest, scene, family, slot):
     ]
     if manifest.get("terminal_lqr_enabled", False):
         result.extend(["--terminal-lqr-config", manifest["terminal_lqr_config"]])
+    if manifest.get('hardware_config'):
+        result.extend(['--hardware-config', manifest['hardware_config']])
+        result.extend(['--neural-steps', str(manifest.get('neural_steps', 100))])
     return result
 
 

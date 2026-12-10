@@ -1,0 +1,7 @@
+{
+  "format": "ur5_obstacles_v1",
+  "mode": "static",
+  "frame": "ur_base",
+  "sequence": 0,
+  "obstacles": []
+}

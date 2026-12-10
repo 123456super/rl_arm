@@ -95,7 +95,8 @@ def gate_features(env, observation, base_action, full_action, previous_mode=None
     residual_scale = env.config['thesis'].get('residual_joint_delta_limit_rad')
     if residual_scale is None or not np.isfinite(residual_scale) or residual_scale <= 0:
         raise ValueError('RL gate requires an explicit positive Residual action scale')
-    remaining = max(0., (env.horizon - env.step_count) / env.horizon)
+    feature_horizon = env.config['thesis'].get('gate_input_horizon_steps', env.horizon)
+    remaining = max(0., (feature_horizon - env.step_count) / feature_horizon)
     state = np.r_[features['state'], float(previous_mode or 0),
                    float(previous_mode is not None), remaining,
                    min(1., pose_hold/hold_steps)].astype(np.float32)

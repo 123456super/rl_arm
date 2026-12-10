@@ -1,0 +1,41 @@
+# Reviewed hardware parameters. This file does not enable robot motion.
+ip: 192.168.50.2
+servo_hz: 125
+policy_dt_s: 0.4
+neural_steps: 250
+final_hold_steps: 5
+arrival_position_m: 0.005
+arrival_orientation_rad: 0.05
+home_joint_deg: [60, -90, 90, -90, -90, -120]
+home: {velocity_deg_s: 5, acceleration_deg_s2: 5}
+neural: {velocity_deg_s: 5, acceleration_deg_s2: 20}
+precision: {velocity_deg_s: 1, acceleration_deg_s2: 5}
+lqr:
+  enabled: true
+  steps: 20
+  hold_steps: 5
+  position_m: 0.001
+  orientation_rad: 0.003490658503988659
+  max_increment_deg: 1
+  max_local_joint_displacement_rad: 0.15
+  max_position_error_m: 0.02
+  # Nominal hardware velocity response, NOT an identified robot parameter.
+  nominal_velocity_lag_s: 0.04
+  jacobian_damping: 0.001
+safety:
+  feedback_timeout_s: 0.1
+  max_servo_lateness_s: 0.1
+  scene_max_age_s: 0.15
+  measured_speed_abort_deg_s: 6
+  external_clearance_m: 0.02
+  self_clearance_m: 0.005
+  plane_clearance_m: 0.03
+  obstacle_inflation_m: 0.01
+  initial_joint_tolerance_deg: 0.1
+  fk_position_tolerance_m: 0.008
+  fk_orientation_tolerance_rad: 0.05
+  max_joint_excursion_deg: 90
+  max_tcp_excursion_m: 0.6
+  max_tcp_rotation_rad: 0.6
+  watchdog_hz: 10
+  dynamic_speed_limit_m_s: 0.01

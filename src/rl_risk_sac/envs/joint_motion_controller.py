@@ -83,6 +83,7 @@ class BoundedJointMotionController:
         self.blend_target_velocity = np.zeros(6, dtype=np.float64)
         self.blend_elapsed_s = 0.0
         self.policy_step_prepared = False
+        self.precision_acceleration_limits = None
 
     @staticmethod
     def _positive_vector(value: np.ndarray, name: str) -> np.ndarray:
@@ -186,6 +187,13 @@ class BoundedJointMotionController:
         if q.shape != (6,) or goal.shape != (6,):
             raise ValueError("q and goal must have shape (6,)")
 
+        # Optional deployment handoff: decelerate continuously with the normal
+        # bound, then use the precision bound at the first eligible 125 Hz tick.
+        if (self.precision_acceleration_limits is not None
+                and np.all(np.abs(self.previous_velocity) <= self.velocity_limits+1e-7)):
+            self.acceleration_limits = self.precision_acceleration_limits.copy()
+            self.precision_acceleration_limits = None
+
         velocity_clipped, joint_velocity_limited = self._target_velocity(q, goal)
         if self.trajectory_smoothing_enabled:
             if not self.policy_step_prepared:
@@ -263,6 +271,9 @@ class BoundedJointMotionController:
             raise ValueError("updates must be a positive integer")
 
         state = self._state_snapshot()
+        acceleration_limits = self.acceleration_limits.copy()
+        precision_limits = (None if self.precision_acceleration_limits is None
+                            else self.precision_acceleration_limits.copy())
         try:
             if self.trajectory_smoothing_enabled:
                 self.begin_policy_step(position, target, dt * int(updates))
@@ -275,6 +286,8 @@ class BoundedJointMotionController:
             return position
         finally:
             self._restore_state(state)
+            self.acceleration_limits = acceleration_limits
+            self.precision_acceleration_limits = precision_limits
 
     def _predict_unlimited_blend(
         self, position: np.ndarray, dt: float, updates: int,
@@ -286,6 +299,8 @@ class BoundedJointMotionController:
         If ANY tick/joint needs acceleration clipping, the caller uses the
         original sequential command() loop with the already prepared state.
         """
+        if self.precision_acceleration_limits is not None:
+            return None
         velocity = np.clip(
             self.blend_start_velocity
             + _blend_weights(dt, self.quintic_blend_duration_s, updates)

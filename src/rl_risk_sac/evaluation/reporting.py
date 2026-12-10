@@ -120,6 +120,7 @@ def build_evaluation_report(
             else None
         ),
         "simulation": simulation_metadata(config),
+        "simulation_hardware_parameters": config.get('simulation_hardware_parameters'),
         "stage": stage,
         "scene_selection": args.scene,
         "episodes": args.episodes,

@@ -112,6 +112,7 @@ class FrozenSceneReference:
             path = Path(__file__).resolve().parents[3] / path
         payload = torch.load(path, map_location="cpu", weights_only=False)
         reference_config = payload["config"]
+        hardware_parameter_test = owner.config.get('simulation_hardware_parameters') is not None
         # A reference trajectory must use the same arm and servo.
         for key in (
             "joint_motion_controller",
@@ -120,11 +121,19 @@ class FrozenSceneReference:
             "joint_delta_limit_rad",
             "fixed_orientation_goal",
         ):
+            if hardware_parameter_test and key == 'joint_motion_controller':
+                continue  # Keep scene certification on its archived reference servo.
             if reference_config["thesis"][key] != owner.config["thesis"][key]:
                 raise ValueError(f"scene reference checkpoint has different {key}")
         if reference_config["robot"] != owner.config["robot"]:
             raise ValueError("scene reference checkpoint has different robot geometry")
         config = deepcopy(owner.config)
+        if hardware_parameter_test:
+            config['thesis']['joint_motion_controller'] = deepcopy(reference_config['thesis']['joint_motion_controller'])
+            config['thesis']['horizon'] = reference_config['thesis']['horizon']
+            config['thesis'].pop('gate_input_motion_normalization', None)
+            config['thesis'].pop('gate_input_horizon_steps', None)
+            config.pop('simulation_hardware_parameters', None)
         config["device"] = "cpu"
         config["device_selection"]["print_summary"] = False
         if "target_dynamic" in config["thesis"]:

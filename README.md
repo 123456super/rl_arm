@@ -4,11 +4,13 @@
 
 `rl_risk_sac` 是历史包名；当前训练算法为 PPO。`train_static_gate.py` 名称也沿用历史命名，当前支持纯静态场景及静态结构加一个单向运动障碍物。
 
+论文题目为“基于深度强化学习与局部最优控制的机械臂安全运动控制方法研究”。研究材料统一见[论文大纲](docs/设计方案/硕士论文大纲_机械臂强化学习安全避障.md)和[总体设计](docs/设计方案/机械臂安全运动控制总体设计.md)，后者集中说明方法、场景、训练评估与终端 LQR。
+
 ## 成功判定与统计
 
 | 部署模式 | 神经网络任务成功 | 后续控制 |
 | --- | --- | --- |
-| 不开启 LQR（脚本默认） | 完整回合结束时，最后连续 5 个决策步位置 ≤5 mm、姿态 ≤0.05 rad，且全程无碰撞、无关节越限 | 完整执行原始回合 |
+| 不开启 LQR（仿真评估默认） | 完整回合结束时，最后连续 5 个决策步位置 ≤5 mm、姿态 ≤0.05 rad，且全程无碰撞、无关节越限 | 完整执行原始回合 |
 | 开启 LQR | 首次一步同时满足位置 ≤5 mm、姿态 ≤0.05 rad，且此前全程无碰撞、无关节越限 | 下一步停止 Base、Residual、门控推理，交给 LQR，默认再精调 20 步 |
 
 LQR 的精度达标另行统计：精调阶段最后连续 5 步位置 ≤1 mm、姿态 ≤0.2°，且整个流程安全。该 5 步要求不用于触发交接。交接后候选动作被拒绝时执行零增量，不重新启动网络。
@@ -29,6 +31,7 @@ LQR 的精度达标另行统计：精调阶段最后连续 5 步位置 ≤1 mm�
 | 单案例可视化 | `scripts/core/visualize_thesis_ppo.py` | 上述 YAML 或正式模型目录的 JSON |
 | 五类 × 静态/动态评估 | `scripts/core/evaluate_target_linear_all.sh` | 五类评估配置 |
 | 50M Residual +3M 门控流水线 | `scripts/core/finetune_target_linear_rebalance50m_pipeline.sh` | 启动时快照两个解析后的配置 |
+| UR5 CB3 实机预览／回位／到达避障与 LQR | `scripts/hardware/run_ur5.sh` | `configs/hardware/ur5.yaml`，默认只读，见[实机说明](scripts/hardware/README.md) |
 
 当前五类：`clutter` 杂乱空间、`frame` 开放框架、`front_shelf` 前开口货架、`top_box` 顶开口箱体、`multi_shelf` 多层货架。原侧向进入、障碍物之间、交错布置保留为 `clutter` 内部采样模式。历史七类结果不修改。
 

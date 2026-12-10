@@ -148,6 +148,10 @@ def main() -> None:
         help="Execute only this checkpoint's frozen Base; never evaluate Residual.",
     )
     parser.add_argument("--output", type=Path, required=True)
+    parser.add_argument('--hardware-config', type=Path,
+        help='Simulation only: apply reviewed hardware motion limits after strict gate validation; preserve training input scales.')
+    parser.add_argument('--neural-steps', type=int,
+        help='Simulation hardware-parameter evaluation budget; preserves original scene reference and gate time encoding.')
     parser.add_argument(
         "--rl-gate-checkpoint",
         type=Path,
@@ -164,6 +168,8 @@ def main() -> None:
         help="TerminalLQRSettings YAML; supplying it enables refinement.",
     )
     args = parser.parse_args()
+    if args.neural_steps is not None and (not args.hardware_config or args.neural_steps < 1):
+        parser.error('--neural-steps requires --hardware-config and a positive budget')
     from dataclasses import asdict
     from rl_risk_sac.envs.terminal_lqr import load_terminal_lqr_settings, LQR_INFO_KEYS
 
@@ -248,7 +254,18 @@ def main() -> None:
         if args.rl_gate_checkpoint
         else (None, None)
     )
-    task_horizon = template.horizon
+    if args.hardware_config:
+        from rl_risk_sac.hardware.config import load_hardware_config
+        from rl_risk_sac.evaluation.hardware_parameters import apply_hardware_parameters
+        hardware = load_hardware_config(args.hardware_config)
+        lqr_settings = apply_hardware_parameters(config, hardware, lqr_settings,
+                                                neural_steps=args.neural_steps)
+        print('[eval] Simulation hardware limits: neural=5 deg/s,20 deg/s^2; '
+              'LQR=1 deg/s,5 deg/s^2; mover=0.01 m/s; saved input scales retained', flush=True)
+        print(f"[eval] Neural budget={config['thesis']['horizon']} steps "
+              f"({config['thesis']['horizon']*hardware.policy_dt_s:g} s); "
+              'scene reference and gate time encoding retain their original horizon', flush=True)
+    task_horizon = int(config['thesis']['horizon'])
     template.close()
     agent = ThesisPPOAgent(obs_dim, action_dim, config)
     checkpoint_load_mode = load_evaluation_checkpoint(

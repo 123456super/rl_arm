@@ -45,11 +45,15 @@ class TerminalLQRSettings:
     action_weight: float = 1.
     servo_position_tolerance_rad: float = 1.e-7
     retry_cooldown_steps: int = 5
+    precision_velocity_rad_s: float = 0.
+    precision_acceleration_rad_s2: float = 0.
 
     def __post_init__(self):
         integers = {'precision_hold_steps', 'preview_steps', 'retry_cooldown_steps',
                     'refinement_steps'}
         for name, value in asdict(self).items():
+            if name in {'precision_velocity_rad_s', 'precision_acceleration_rad_s2'} and value == 0:
+                continue
             if isinstance(value, bool) or not np.isfinite(value) or value <= 0:
                 raise ValueError(f'terminal LQR {name} must be finite and positive')
             if name in integers and not isinstance(value, (int, np.integer)):
@@ -62,6 +66,8 @@ class TerminalLQRSettings:
             raise ValueError('terminal LQR precision orientation must be tighter than entry')
         if self.refinement_steps < self.precision_hold_steps:
             raise ValueError('terminal LQR refinement must allow the precision hold')
+        if bool(self.precision_velocity_rad_s) != bool(self.precision_acceleration_rad_s2):
+            raise ValueError('precision velocity and acceleration must be set together')
 
 
 def load_terminal_lqr_settings(path=None):
@@ -124,9 +130,15 @@ class TerminalLQR:
             raise ValueError('terminal LQR requires joint_delta actions')
         self.live, self.settings = env, settings
         self.branch = None
+        self.neural_velocity_limits = env.motion_controller.velocity_limits.copy()
+        self.neural_acceleration_limits = env.motion_controller.acceleration_limits.copy()
         self.reset()
 
     def reset(self):
+        if self.settings.precision_velocity_rad_s:
+            self.live.motion_controller.velocity_limits = self.neural_velocity_limits.copy()
+            self.live.motion_controller.acceleration_limits = self.neural_acceleration_limits.copy()
+            self.live.motion_controller.precision_acceleration_limits = None
         self.active = False
         self.goal = self.gain = None
         self.model_a = self.model_b = None
@@ -201,6 +213,11 @@ class TerminalLQR:
 
     def _design(self):
         branch = self._sync()
+        if self.settings.precision_velocity_rad_s:
+            # Differentiate the final precision regime, not the transient
+            # braking regime copied from the live controller.
+            branch.motion_controller.acceleration_limits[:] = self.settings.precision_acceleration_rad_s2
+            branch.motion_controller.precision_acceleration_limits = None
         q, _ = branch.robot.joint_state_exact()
         lo, hi = branch.effective_joint_position_limits()
         goal = np.asarray(sim.calculateInverseKinematics(branch.robot_id,
@@ -312,6 +329,10 @@ class TerminalLQR:
 
     def step(self, action, **kwargs):
         started = perf_counter()
+        if self.task_success and self.settings.precision_velocity_rad_s:
+            c = self.live.motion_controller
+            c.velocity_limits[:] = self.settings.precision_velocity_rad_s
+            c.precision_acceleration_limits = np.full(6, self.settings.precision_acceleration_rad_s2)
         selected, reason, preview = self.select(action)
         selection_seconds = perf_counter()-started
         controller = self.live.motion_controller
