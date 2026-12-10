@@ -6,14 +6,25 @@ MuJoCo 仿真后端
 实际积分、伺服执行、FK、Jacobian、IK 所需运动学、碰撞和凸距离均由
 MuJoCo 完成，并非调用另一个引擎。
 
+模块边界
+--------
+
+* ``mujoco_backend.py``：保留原有对外接口，负责关节控制、积分和运行时物体操作。
+* ``mujoco_world.py``：唯一世界注册表、模型编译、MjData 与查看器生命周期。
+* ``mujoco_primitives.py``：常量、形状、坐标变换与查询模型基础操作。
+* ``mujoco_queries.py``：批量距离、查询计划缓存和接触分类。
+
+后端显式重新导出原有函数和类型，已有调用及旧序列化类型路径仍可读取。
+各模块共享同一个世界注册表；查询用独立数据维护几何缓存，不创建额外物理世界。
+
 依赖与配置
 ----------
 
 在现有 rl 环境安装 ``requirements-simulation.txt``，当前固定为 MuJoCo
 4.0.1。训练不需要显示器或 OpenGL 上下文；只有可视化/截图需要。
 
-参数集中在 ``configs/experiments/paper_full.yaml`` 的
-``thesis.simulation_backend`` 与 ``thesis.mujoco``，各实验继承这份配置。
+参数集中在 ``configs/mainline/common.yaml`` 的
+``thesis.simulation_backend`` 与 ``thesis.mujoco``，各主线配置继承这份配置。
 内部速度伺服增益 ``velocity_gain=200`` 与外层运动控制器的
 ``position_gain_s_inv`` 不是一个参数。默认使用 implicitfast 积分器、
 有限 URDF 力矩和重力补偿；重力补偿模拟工业机械臂内层伺服对重力的补偿。

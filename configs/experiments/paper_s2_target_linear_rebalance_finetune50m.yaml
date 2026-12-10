@@ -1,5 +1,0 @@
-includes:
-  - paper_s2_target_linear_rebalance_finetune10m.yaml
-
-train:
-  total_steps: 50000000

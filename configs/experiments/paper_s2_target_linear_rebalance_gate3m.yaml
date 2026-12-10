@@ -1,6 +1,0 @@
-# Train the reversible gate against the newly fine-tuned motion checkpoint.
-# Supply that checkpoint explicitly to train_static_gate.py --checkpoint.
-# Keep the gate's training distribution aligned with Residual fine-tuning.
-includes:
-  - paper_s2_target_linear_supply8_gate3m.yaml
-  - paper_s2_target_linear_rebalance_finetune10m.yaml

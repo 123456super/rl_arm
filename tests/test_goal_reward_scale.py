@@ -1,3 +1,4 @@
+from config_helpers import load_unit_config
 """Reaching-only scaling never rescales proximity or physical contact costs."""
 from copy import deepcopy
 from pathlib import Path
@@ -17,8 +18,6 @@ from rl_risk_sac.tasks.s0_reaching import S0_OBSERVATION_DIM as REFERENCE_PPO_OB
 from rl_risk_sac.utils.config import load_config, validate_config
 
 ROOT = Path(__file__).resolve().parents[1]
-S0 = ROOT / 'configs/experiments/paper_full.yaml'
-S1 = ROOT / 'configs/experiments/paper_s1_shape_count_mix_resume10m.yaml'
 
 
 @pytest.mark.parametrize('error', [0.0, .01, .5, 2.0])
@@ -40,7 +39,7 @@ def test_only_goal_component_is_scaled(error):
 
 @pytest.mark.parametrize('bad', [0, -1, float('nan'), float('inf')])
 def test_invalid_scale_fails_at_config_and_reward_boundaries(bad):
-    cfg = load_config(S0)
+    cfg = load_config(Path(__file__).resolve().parents[1] / 'configs/mainline/s0.yaml')
     cfg['thesis']['reward']['reference_goal_reward_scale'] = bad
     with pytest.raises(ValueError, match='reference_goal_reward_scale'):
         validate_config(cfg)
@@ -49,11 +48,11 @@ def test_invalid_scale_fails_at_config_and_reward_boundaries(bad):
 
 
 def test_current_configs_and_missing_field_use_unit_goal_scale():
-    assert load_config(S0)['thesis']['reward']['reference_goal_reward_scale'] == 1.0
-    assert load_config(S1)['thesis']['reward']['reference_goal_reward_scale'] == 1.0
+    assert load_config(Path(__file__).resolve().parents[1] / 'configs/mainline/s0.yaml')['thesis']['reward']['reference_goal_reward_scale'] == 1.0
+    assert load_unit_config()['thesis']['reward']['reference_goal_reward_scale'] == 1.0
     _, fields = reference_ppo_reward(reference_error=.1)
     assert fields['reference_goal_reward_scale'] == 1.0
-    cfg = load_config(S0)
+    cfg = load_config(Path(__file__).resolve().parents[1] / 'configs/mainline/s0.yaml')
     cfg['thesis']['reward'].pop('reference_goal_reward_scale')
     env = ThesisHomotopyEnv(cfg)
     try:
@@ -65,7 +64,7 @@ def test_current_configs_and_missing_field_use_unit_goal_scale():
 def test_environment_scale_changes_reward_not_motion_or_plane_cost():
     results = []
     for scale in (1.0, .3):
-        cfg = load_config(S0)
+        cfg = load_config(Path(__file__).resolve().parents[1] / 'configs/mainline/s0.yaml')
         cfg['thesis']['reward']['reference_goal_reward_scale'] = scale
         env = ThesisHomotopyEnv(cfg)
         try:
@@ -88,7 +87,7 @@ def test_environment_scale_changes_reward_not_motion_or_plane_cost():
 
 
 def test_explicit_resume_lrs_replace_only_optimizer_rates():
-    cfg = load_config(S0)
+    cfg = load_config(Path(__file__).resolve().parents[1] / 'configs/mainline/s0.yaml')
     cfg['device'] = 'cpu'
     cfg['device_selection']['print_summary'] = False
     cfg['ppo']['hidden_dims'] = [16, 16]

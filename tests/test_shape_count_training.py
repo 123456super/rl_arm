@@ -1,3 +1,4 @@
+from config_helpers import load_unit_config
 """Training mixture survives scene retries without leaking held-out shapes."""
 from collections import Counter
 from pathlib import Path
@@ -15,19 +16,18 @@ from rl_risk_sac.simulation.obstacle_primitives import (
 from rl_risk_sac.utils.config import load_config
 
 ROOT = Path(__file__).resolve().parents[1]
-CONFIG = ROOT / 'configs/experiments/paper_s1_shape_count_mix_resume10m.yaml'
 
 
 @pytest.mark.parametrize('value', [-.1, 1.1, float('nan'), True])
 def test_invalid_box_rehearsal_fraction_is_rejected(value):
-    cfg = load_config(CONFIG)
+    cfg = load_unit_config()
     cfg['thesis']['static_obstacle_box_episode_probability'] = value
     with pytest.raises(ValueError, match='box_episode_probability'):
         ThesisHomotopyEnv(cfg)
 
 
 def test_joint_sampling_distribution_and_holdout_exclusion():
-    cfg = load_config(CONFIG)
+    cfg = load_unit_config()
     rng = np.random.default_rng(11001)
     p = shape_probabilities(cfg['thesis']['static_obstacle_shape_probabilities'])
     shapes, counts, modes = Counter(), Counter(), Counter()
@@ -50,7 +50,7 @@ def test_joint_sampling_distribution_and_holdout_exclusion():
 
 @pytest.mark.parametrize('group', ['cylinder', 'ellipsoid', 'polyhedron'])
 def test_explicit_evaluation_group_disables_training_box_rehearsal(group):
-    cfg = load_config(CONFIG)
+    cfg = load_unit_config()
     assert cfg['thesis']['static_obstacle_box_episode_probability'] == .2
     apply_evaluation_shape(cfg['thesis'], group)
     assert cfg['thesis']['static_obstacle_box_episode_probability'] == 0.
@@ -59,7 +59,7 @@ def test_explicit_evaluation_group_disables_training_box_rehearsal(group):
 
 @pytest.mark.parametrize('probability', [0.2, 1.0])
 def test_shape_plan_survives_goal_rejection_and_external_base_retry(probability):
-    cfg = load_config(CONFIG)
+    cfg = load_unit_config()
     cfg['thesis']['static_obstacle_count_probabilities'] = {5: 1.}
     cfg['thesis']['static_obstacle_box_episode_probability'] = probability
     env = ThesisHomotopyEnv(cfg)

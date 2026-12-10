@@ -6,12 +6,12 @@ import numpy as np
 import pytest
 import torch
 
-from rl_risk_sac.envs.generalization_scenes import GeneralizationSceneGenerator
+from rl_risk_sac.envs.scene_common import FrozenSceneReference
 from rl_risk_sac.envs.target_scenes import (
-    crosses_opening, prepare_target_request,
+    crosses_opening, prepare_target_request, FAMILIES,
 )
 from rl_risk_sac.envs.thesis_homotopy_env_reduced_observation import ThesisHomotopyEnv
-from rl_risk_sac.envs.thesis_scene_replay import export_static_scene, import_static_scene, StaticSceneReplay
+from rl_risk_sac.envs.thesis_scene_replay import export_static_scene, import_static_scene
 from rl_risk_sac.envs.thesis_static_obstacles import ObstacleSamplingError
 from rl_risk_sac.utils.config import load_config, validate_config
 
@@ -19,7 +19,7 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 def config(family='clutter'):
-    c = load_config(ROOT / f'configs/experiments/paper_s1_target_{family}.yaml')
+    c = load_config(ROOT / f'configs/mainline/evaluation/{family}.yaml')
     c['device'] = 'cpu'
     c['device_selection']['print_summary'] = False
     return c
@@ -42,11 +42,11 @@ def test_structures_have_real_empty_interiors_and_complete_panel_sets(name, coun
     e = ThesisHomotopyEnv(config(name))
     try:
         e.configure_episode('static')
-        with patch.object(GeneralizationSceneGenerator, 'rollout',
+        with patch.object(FrozenSceneReference, '__init__',
                           side_effect=AssertionError('new layouts must not run reference policies')):
             obs, info = e.reset(seed=41001)
         assert np.isfinite(obs).all()
-        assert e._generalization_generator is None
+        assert e._target_dynamic_generator is None
         assert info['scene_object_count'] == 1
         assert info['scene_primitive_count'] == info['obstacle_count'] == count
         assert count + int(e.mounting_plane_enabled) <= e.max_obstacles
@@ -110,7 +110,7 @@ def test_blocking_templates_intersect_nominal_approach_without_policy_rollouts(f
     e = ThesisHomotopyEnv(c)
     try:
         e.configure_episode('static')
-        with patch.object(GeneralizationSceneGenerator, 'rollout',
+        with patch.object(FrozenSceneReference, '__init__',
                           side_effect=AssertionError('no policy rollout during reset')):
             _, info = e.reset(seed=51001)
         assert info['nominal_approach_blocked']
@@ -127,10 +127,13 @@ def test_blocking_templates_intersect_nominal_approach_without_policy_rollouts(f
 ])
 def test_reported_clutter_sampling_failures_recover_without_changing_request(seed, family, shapes):
     torch.set_num_threads(1)
-    e = ThesisHomotopyEnv(config())
+    c = config()
+    # Frozen old seeds retain their old family selection and RNG sequence.
+    c['thesis']['target_scenes']['families'] = dict(side_entry=.5, between_objects=.3, staggered=.2)
+    e = ThesisHomotopyEnv(c)
     try:
         e.configure_episode('static')
-        with patch.object(GeneralizationSceneGenerator, 'rollout',
+        with patch.object(FrozenSceneReference, '__init__',
                           side_effect=AssertionError('no policy rollout during reset')):
             observation, info = e.reset(seed=seed)
         assert np.isfinite(observation).all()
@@ -153,9 +156,34 @@ def test_reported_clutter_sampling_failures_recover_without_changing_request(see
         e.close()
 
 
+@pytest.mark.parametrize('pattern', ['side_entry', 'between_objects', 'staggered'])
+def test_unified_clutter_reports_one_family_and_preserves_internal_pattern(pattern):
+    torch.set_num_threads(1)
+    c = config()
+    spec = dict(layout='clutter', static_obstacle_count=5,
+                shape_plan=('box', 'cylinder', 'sphere', 'capsule', 'box'),
+                shape_sampling_mode='mixed_shapes', compartment=0, clutter_pattern=pattern)
+    e = ThesisHomotopyEnv(c)
+    try:
+        e.configure_episode('static', obstacle_sampling_spec=spec)
+        _, info = e.reset(seed=41001)
+        assert info['target_scene_family'] == info['obstacle_layout'] == 'clutter'
+        assert info['obstacle_sampling_spec'] == spec
+        assert info['scene_generation_version'] == 7
+        assert info['obstacle_count'] == 5
+        if pattern != 'between_objects':
+            assert info['nominal_approach_blocked']
+        np.testing.assert_allclose(e.obstacle_positions[:, 2]-e.obstacle_half_extents_all[:, 2],
+                                   e.mounting_plane_height, atol=1.e-7)
+        _, _, _, _, _, stepped = e.step(np.zeros(6, dtype=np.float32))
+        assert stepped['target_scene_family'] == 'clutter'
+    finally:
+        e.close()
+
+
+
+
 @pytest.mark.parametrize('change', [
-    {'generalization_scenes': {'enabled': True}},
-    {'path_scene_base_validation': {'enabled': True}},
     {'target_scenes': {'shelf_levels': 5, 'families': {'multi_shelf': 1.}}},
 ])
 def test_conflicting_filters_and_panel_capacity_are_rejected(change):
@@ -169,6 +197,8 @@ def test_conflicting_filters_and_panel_capacity_are_rejected(change):
 def test_new_requests_reject_dynamic_scenes_and_preserve_failure_contract():
     torch.set_num_threads(1)
     c = config()
+    c['thesis']['target_dynamic']['enabled'] = False
+    c['thesis']['dynamic_motion']['mode'] = 'smooth_linear_oscillation'
     c['thesis']['scene_sample_max_attempts'] = 2
     e = ThesisHomotopyEnv(c)
     try:
@@ -186,29 +216,3 @@ def test_new_requests_reject_dynamic_scenes_and_preserve_failure_contract():
         assert error.value.retry_contract == {'obstacle_sampling_spec': spec}
     finally:
         e.close()
-
-
-def test_static_transfer_and_replay_restore_structure_entry_state():
-    torch.set_num_threads(1)
-    a, b = ThesisHomotopyEnv(config('front_shelf')), ThesisHomotopyEnv(config('front_shelf'))
-    replay = StaticSceneReplay(a)
-    try:
-        contract = {'scene': 'static', 'terminate_on_success': False}
-        a.configure_episode(**contract)
-        reset = a.reset(seed=41001)
-        first_positions = a.obstacle_positions.copy()
-        packet = export_static_scene(a, reset)
-        restored = import_static_scene(b, packet)
-        np.testing.assert_array_equal(reset[0], restored[0])
-        np.testing.assert_array_equal(a._target_scene_opening['origin'], b._target_scene_opening['origin'])
-        replay.capture(contract, 41001, reset)
-        a.generalization_scene_info['target_scene_entry_crossed'] = True
-        a._target_scene_previous_tcp[:] = 0.
-        assert replay.restore(contract, 41001) is not None
-        assert not a.generalization_scene_info['target_scene_entry_crossed']
-        a.reset(seed=41001)
-        np.testing.assert_array_equal(a.obstacle_positions, first_positions)
-    finally:
-        replay.clear()
-        a.close()
-        b.close()

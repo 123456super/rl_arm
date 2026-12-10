@@ -24,13 +24,10 @@ from rl_risk_sac.envs.thesis_scene_replay import _LOCAL_FIELDS
 
 @dataclass(frozen=True)
 class TerminalLQRSettings:
-    enter_position_m: float = .010
-    exit_position_m: float = .020
+    enter_position_m: float = .005
     enter_orientation_rad: float = .05
-    exit_orientation_rad: float = .10
-    enter_joint_speed_rad_s: float = .08726646259971647
-    exit_joint_speed_rad_s: float = .17453292519943295
-    enter_clearance_m: float = .015
+    refinement_steps: int = 20
+    exit_position_m: float = .020
     exit_clearance_m: float = .005
     self_clearance_m: float = .005
     max_joint_increment_rad: float = .017453292519943295
@@ -50,20 +47,21 @@ class TerminalLQRSettings:
     retry_cooldown_steps: int = 5
 
     def __post_init__(self):
-        integers = {'precision_hold_steps', 'preview_steps', 'retry_cooldown_steps'}
+        integers = {'precision_hold_steps', 'preview_steps', 'retry_cooldown_steps',
+                    'refinement_steps'}
         for name, value in asdict(self).items():
             if isinstance(value, bool) or not np.isfinite(value) or value <= 0:
                 raise ValueError(f'terminal LQR {name} must be finite and positive')
-            if name in integers and int(value) != value:
+            if name in integers and not isinstance(value, (int, np.integer)):
                 raise ValueError(f'terminal LQR {name} must be an integer')
-        for kind in ('position_m', 'orientation_rad', 'joint_speed_rad_s'):
-            if getattr(self, 'exit_'+kind) <= getattr(self, 'enter_'+kind):
-                raise ValueError('terminal LQR exit thresholds must exceed entry thresholds')
-        if self.enter_clearance_m <= self.exit_clearance_m:
-            raise ValueError('terminal LQR entry clearance must exceed exit clearance')
-        if (self.precision_position_m >= self.enter_position_m
-                or self.precision_orientation_rad >= self.enter_orientation_rad):
-            raise ValueError('terminal LQR precision tolerances must be tighter than entry')
+        if self.exit_position_m <= self.enter_position_m:
+            raise ValueError('terminal LQR exit position must exceed entry position')
+        if self.precision_position_m >= self.enter_position_m:
+            raise ValueError('terminal LQR precision position must be tighter than entry')
+        if self.precision_orientation_rad >= self.enter_orientation_rad:
+            raise ValueError('terminal LQR precision orientation must be tighter than entry')
+        if self.refinement_steps < self.precision_hold_steps:
+            raise ValueError('terminal LQR refinement must allow the precision hold')
 
 
 def load_terminal_lqr_settings(path=None):
@@ -79,6 +77,9 @@ LQR_INFO_KEYS = (
     'terminal_lqr_precision_success', 'terminal_lqr_pole_radius',
     'terminal_lqr_seconds', 'terminal_lqr_preview_clearance_m',
     'terminal_lqr_executed_action',
+    'terminal_lqr_task_success', 'terminal_lqr_task_hold',
+    'terminal_lqr_task_horizon', 'terminal_lqr_refining',
+    'terminal_lqr_handoff_step',
 )
 
 
@@ -128,9 +129,16 @@ class TerminalLQR:
     def reset(self):
         self.active = False
         self.goal = self.gain = None
+        self.model_a = self.model_b = None
         self.entries = self.exits = self.rejections = self.hold = 0
         self.pole_radius = 0.
         self.next_attempt = 0
+        self.collision_seen = False
+        self.failure_seen = False
+        self.task_horizon = int(self.live.horizon)
+        self.task_hold = 0
+        self.task_success = self.task_completed = False
+        self.handoff_step = -1
 
     def close(self):
         if self.branch is not None:
@@ -147,6 +155,9 @@ class TerminalLQR:
         source = copy(sim._world(self.live.client_id))
         source.gui = False
         source.viewer = source.renderer = None
+        # Passive viewer threads own locks and belong only to the live GUI.
+        # Clearing the viewer handle alone still leaves them in the snapshot.
+        source.viewer_threads = []
         source.snapshots = {}
         source.servo_configuration = None
         target = deepcopy(source)
@@ -225,7 +236,7 @@ class TerminalLQR:
             branch.step_count = branch.success_hold_count = 0
             branch.step(action.astype(np.float32), _base_validation=True)
             return controller_state(branch, goal)
-        gain, radius, _, _ = local_gain(transition, self.settings)
+        gain, radius, self.model_a, self.model_b = local_gain(transition, self.settings)
         self.goal, self.gain, self.pole_radius = goal, gain, radius
 
     def _action(self, env):
@@ -239,18 +250,28 @@ class TerminalLQR:
 
     def select(self, fallback):
         s = self.settings
-        position, orientation, speed = self._errors()
-        limit = 'exit' if self.active else 'enter'
-        eligible = (position <= getattr(s, limit+'_position_m')
-                    and orientation <= getattr(s, limit+'_orientation_rad')
-                    and speed <= getattr(s, limit+'_joint_speed_rad_s'))
-        reason, preview_min = 'outside_entry', .2
         selected = np.asarray(fallback, dtype=np.float32).copy()
+        if not self.task_success:
+            self.active = False
+            return selected, 'waiting_task_success', .2
+        # Once the neural approach succeeds, its output is no longer used.
+        # Rejected LQR candidates fall back to a zero increment, not the policy.
+        selected.fill(0.)
+        position, orientation, _ = self._errors()
+        limit = 'exit' if self.active else 'enter'
+        eligible = position <= getattr(s, limit+'_position_m')
+        if not self.active:
+            eligible = eligible and orientation <= s.enter_orientation_rad
+        reason, preview_min = 'outside_entry', .2
+        if (self.failure_seen or self.collision_seen or self.live.obstacle_contact_seen
+                or self.live.environment_contact_seen):
+            eligible = False
+            reason = 'collision_history'
         if eligible and self.live.step_count >= self.next_attempt:
-            external, self_gap, contact = self._clearance(self.live)
-            eligible = (not contact and self_gap >= s.self_clearance_m
-                        and external >= getattr(s, limit+'_clearance_m'))
-            reason = 'clearance'
+            _, _, contact = self._clearance(self.live)
+            eligible = not contact
+            reason = 'collision'
+            self.collision_seen = self.collision_seen or contact
             if eligible:
                 try:
                     if self.gain is None:
@@ -292,6 +313,7 @@ class TerminalLQR:
     def step(self, action, **kwargs):
         started = perf_counter()
         selected, reason, preview = self.select(action)
+        selection_seconds = perf_counter()-started
         controller = self.live.motion_controller
         tolerance = controller.position_tolerance
         try:
@@ -301,7 +323,30 @@ class TerminalLQR:
         finally:
             controller.position_tolerance = tolerance
         info = dict(result[-1])
-        pose = (not info['collision'] and not info['joint_limit']
+        self.collision_seen = self.collision_seen or bool(info['collision'])
+        self.failure_seen = self.failure_seen or self.collision_seen or bool(info['joint_limit'])
+        observation, reward, cost, terminated, truncated, _ = result
+        if not self.task_completed:
+            task_pose = (not self.failure_seen
+                         and info['goal_error_norm'] <= self.settings.enter_position_m
+                         and info['orientation_error_norm'] <= self.settings.enter_orientation_rad)
+            self.task_hold = self.task_hold+1 if task_pose else 0
+            if task_pose or self.failure_seen or terminated or truncated:
+                self.task_completed = True
+                self.task_success = bool(task_pose)
+                if self.task_success:
+                    self.handoff_step = int(self.live.step_count)
+        refining = bool(self.task_success and not self.failure_seen
+                        and self.live.step_count < self.handoff_step+self.settings.refinement_steps)
+        if refining:
+            # The neural approach stops on its first successful pose. Keep
+            # the original horizon for pre-handoff policy/gate features.
+            terminated = truncated = False
+        elif self.task_success:
+            terminated = bool(self.failure_seen)
+            truncated = not terminated
+        pose = (self.task_success and self.live.step_count > self.handoff_step
+                and not self.failure_seen
                 and info['goal_error_norm'] <= self.settings.precision_position_m
                 and info['orientation_error_norm'] <= self.settings.precision_orientation_rad)
         self.hold = self.hold+1 if pose else 0
@@ -309,6 +354,9 @@ class TerminalLQR:
             terminal_lqr_entries=self.entries, terminal_lqr_exits=self.exits,
             terminal_lqr_rejections=self.rejections, terminal_lqr_precision_hold=self.hold,
             terminal_lqr_precision_success=self.hold >= self.settings.precision_hold_steps,
-            terminal_lqr_pole_radius=self.pole_radius, terminal_lqr_seconds=perf_counter()-started,
-            terminal_lqr_preview_clearance_m=preview, terminal_lqr_executed_action=selected.tolist())
-        return (*result[:-1], info)
+            terminal_lqr_pole_radius=self.pole_radius, terminal_lqr_seconds=selection_seconds,
+            terminal_lqr_preview_clearance_m=preview, terminal_lqr_executed_action=selected.tolist(),
+            terminal_lqr_task_success=self.task_success, terminal_lqr_task_hold=self.task_hold,
+            terminal_lqr_task_horizon=self.task_horizon, terminal_lqr_refining=refining,
+            terminal_lqr_handoff_step=self.handoff_step)
+        return observation, reward, cost, terminated, truncated, info

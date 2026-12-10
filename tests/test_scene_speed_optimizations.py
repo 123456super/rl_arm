@@ -1,3 +1,4 @@
+from config_helpers import load_unit_config
 """Sampling and reset replay optimizations must preserve the original MDP."""
 
 from copy import deepcopy
@@ -11,7 +12,6 @@ import pytest
 
 from rl_risk_sac.envs.parallel_thesis_env import ParallelThesisEnvPool
 from rl_risk_sac.envs.thesis_homotopy_env_reduced_observation import ThesisHomotopyEnv
-from rl_risk_sac.envs.thesis_scene_replay import StaticSceneReplay
 from rl_risk_sac.envs.thesis_static_obstacles import StaticObstacleMixin
 from rl_risk_sac.robots.ur5_envelopes import (
     EnvelopeDistanceQuery, EnvelopeState, segment_quaternion,
@@ -23,7 +23,7 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 def config():
-    cfg = load_config(ROOT / 'configs/experiments/paper_s1_shape_count_mix_resume10m.yaml')
+    cfg = load_unit_config()
     cfg['device'] = 'cpu'
     cfg['device_selection']['print_summary'] = False
     cfg['thesis']['static_obstacle_box_episode_probability'] = 0.0
@@ -124,89 +124,10 @@ def test_optimized_sampler_matches_full_scan_and_uncached_geometry(seed, layout)
         fast.close(); original.close()
 
 
-@pytest.mark.parametrize('bounded,seed,layout', [
-    (True, 41001, 'grounded_path'), (True, 41869, 'suspended_path'),
-    (False, 41001, 'grounded_path'),
-])
-def test_static_replay_matches_resampling_and_subsequent_physical_trajectory(bounded, seed, layout):
-    cfg = config(); cfg['thesis']['joint_motion_controller']['enabled'] = bounded
-    replay_env, reset_env = ThesisHomotopyEnv(cfg), ThesisHomotopyEnv(deepcopy(cfg))
-    replay = StaticSceneReplay(replay_env)
-    contract = dict(scene='static', terminate_on_success=False, obstacle_sampling_spec={
-        'layout': layout, 'static_obstacle_count': 1, 'physical_layout_plan': (),
-    })
-    try:
-        replay_env.configure_episode(**contract); reset_env.configure_episode(**contract)
-        initial = replay_env.reset(seed=seed)
-        reset_env.reset(seed=seed)
-        replay.capture(contract, seed, initial)
-        assert replay._state_id is not None
-        for env in (replay_env, reset_env):
-            env.set_mesh_clearance_diagnostics(True)
-            for _ in range(8):
-                env.step_base_validation(np.array([.03, -.02, .02, .01, -.03, .02]))
-            env.set_mesh_clearance_diagnostics(False)
-        actual = replay.restore(contract, seed)
-        reset_env.configure_episode(**contract)
-        expected = reset_env.reset(seed=seed)
-        assert replay._state_id is None
-        np.testing.assert_array_equal(actual[0], expected[0])
-        assert replay_env.step_count == reset_env.step_count == 0
-        assert replay_env.obstacle_contact_seen == reset_env.obstacle_contact_seen is False
-        assert replay_env.rng.bit_generator.state == reset_env.rng.bit_generator.state
-        actions = np.random.default_rng(95).uniform(-.07, .07, (8, 6)).astype(np.float32)
-        for action in actions:
-            np.testing.assert_array_equal(replay_env.base_clearance_changes(action), reset_env.base_clearance_changes(action))
-            left, right = replay_env.step(action), reset_env.step(action)
-            np.testing.assert_array_equal(left[0], right[0])
-            assert left[1:5] == right[1:5]
-            for field in ('swept_d_min', 'obstacle_collision', 'environment_collision', 'self_collision'):
-                assert left[-1][field] == right[-1][field]
-            for a, b in zip(replay_env.robot.joint_state_exact(), reset_env.robot.joint_state_exact(), strict=True):
-                np.testing.assert_array_equal(a, b)
-        assert replay_env.rng.bit_generator.state == reset_env.rng.bit_generator.state
-    finally:
-        replay.clear(); replay_env.close(); reset_env.close()
 
 
-def test_static_replay_is_one_shot_and_mismatched_seeds_fall_back():
-    env = ThesisHomotopyEnv(config()); replay = StaticSceneReplay(env)
-    contract = dict(scene='static', obstacle_sampling_spec={
-        'layout': 'suspended_path', 'static_obstacle_count': 1, 'physical_layout_plan': (),
-    })
-    try:
-        env.configure_episode(**contract); result = env.reset(seed=41001)
-        replay.capture(contract, 41001, result)
-        assert replay.restore(contract, 41002) is None
-        assert replay._state_id is None
-        replay.capture(contract, 41001, result)
-        assert replay.restore(contract, 41001) is not None
-        assert replay.restore(contract, 41001) is None
-    finally:
-        replay.clear(); env.close()
 
 
-def test_worker_replay_protocol_restores_scene_and_rng_without_resampling():
-    cfg = config()
-    contract = dict(scene='static', terminate_on_success=False, obstacle_sampling_spec={
-        'layout': 'grounded_path', 'static_obstacle_count': 1, 'physical_layout_plan': (),
-    })
-    with ParallelThesisEnvPool(cfg, [11001]) as pool:
-        initial = pool.try_reset_many({0: contract}, seeds={0: 41001})[0]
-        assert initial[0]
-        rng = pool.rng_states()
-        pool.set_mesh_clearance_diagnostics([0], True)
-        for _ in range(4):
-            pool.step_base_validation_many({0: np.full(6, .03)})
-        pool.set_mesh_clearance_diagnostics([0], False)
-        replay = pool.replay_reset_many({0: contract}, seeds={0: 41001})[0]
-        np.testing.assert_array_equal(replay[0], initial[1])
-        assert pool.rng_states() == rng
-        assert pool.processes[0].is_alive()
-        # The second replay is a cache miss, and must safely use normal reset.
-        fresh = pool.replay_reset_many({0: contract}, seeds={0: 41001})[0]
-        np.testing.assert_array_equal(replay[0], fresh[0])
-        assert pool.rng_states() == rng
 
 
 @pytest.mark.parametrize('validation', [False, True])

@@ -7,8 +7,8 @@ import numpy as np
 import pytest
 import torch
 
-from rl_risk_sac.envs.generalization_scenes import (
-    GeneralizationSceneGenerator, SceneObject, linear_crossing_motion, motion_position, motion_velocity,
+from rl_risk_sac.envs.scene_common import (
+    FrozenSceneReference, SceneObject, linear_crossing_motion, motion_position, motion_velocity,
 )
 from rl_risk_sac.envs.thesis_homotopy_env_reduced_observation import ThesisHomotopyEnv
 from rl_risk_sac.envs.thesis_scene_replay import (
@@ -19,7 +19,7 @@ from rl_risk_sac.utils.config import load_config, validate_config
 
 
 def config():
-    c = load_config('configs/experiments/paper_s2_target_linear_finetune10m.yaml')
+    c = load_config('configs/mainline/residual.yaml')
     c['device'] = 'cpu'
     c['device_selection']['print_summary'] = False
     return c
@@ -35,7 +35,7 @@ def env():
         motion = linear_crossing_motion([1.5, 1., 1.], [1, 0, 0], 2., .05)
         mover = SceneObject('box', np.array([.04, .04, .08]), np.array([0., 0., 0., 1.]),
                             motion_position(motion, 0.), 'test_linear', motion)
-        GeneralizationSceneGenerator.install(e, [mover])
+        FrozenSceneReference.install(e, [mover])
         e.contract.scene = 'hybrid'
         yield e
     finally:
@@ -137,9 +137,9 @@ def test_position_only_read_matches_pose_and_survives_state_restore(env):
 
 def test_linear_fast_path_matches_legacy_motion_and_static_writes(env):
     from types import MethodType
-    from rl_risk_sac.envs.generalization_scenes import SceneObject, GeneralizationSceneGenerator
+    from rl_risk_sac.envs.scene_common import SceneObject, FrozenSceneReference
     from rl_risk_sac.simulation import mujoco_backend as sim
-    from rl_risk_sac.risk.dynamic_probe import existing_objects
+    from rl_risk_sac.envs.dynamic_scene_generation import existing_objects
     mover = existing_objects(env)[0]
     from dataclasses import replace
     motion = tuple(v[0].copy() for v in (env.dynamic_motion_centers, env.dynamic_motion_directions,
@@ -147,7 +147,7 @@ def test_linear_fast_path_matches_legacy_motion_and_static_writes(env):
     mover = replace(mover, motion=motion)
     static = SceneObject('box', np.full(3, .05), np.array([0., 0., 0., 1.]),
                          np.array([2., 2., 2.]), 'test_static')
-    GeneralizationSceneGenerator.install(env, [static, mover])
+    FrozenSceneReference.install(env, [static, mover])
     packet = export_dynamic_branch(env)
     expected = []
     for _ in range(4):

@@ -11,17 +11,30 @@ from collections import Counter
 
 import numpy as np
 
-from rl_risk_sac.envs.generalization_scenes import GeneralizationSceneGenerator, SceneObject
+from rl_risk_sac.envs.scene_common import FrozenSceneReference, SceneObject
 from rl_risk_sac.simulation import mujoco_backend as sim
 from rl_risk_sac.simulation.obstacle_primitives import (
     OBSTACLE_KINDS, draw_training_shape_plan, sample_half_extents,
 )
 
-CLUTTER_FAMILIES = ('side_entry', 'between_objects', 'staggered')
+LEGACY_CLUTTER_PATTERNS = ('side_entry', 'between_objects', 'staggered')
+CLUTTER_FAMILIES = ('clutter',) + LEGACY_CLUTTER_PATTERNS
 STRUCTURE_FAMILIES = ('frame', 'front_shelf', 'top_box', 'multi_shelf')
-FAMILIES = CLUTTER_FAMILIES + STRUCTURE_FAMILIES
+FAMILIES = ('clutter',) + STRUCTURE_FAMILIES
+SUPPORTED_FAMILIES = FAMILIES + LEGACY_CLUTTER_PATTERNS
+DEFAULT_CLUTTER_PATTERNS = dict(side_entry=.5, between_objects=.3, staggered=.2)
 STRUCTURE_RANGE_KEYS = {'opening_width_range_m', 'opening_height_range_m',
                         'depth_range_m', 'target_depth_range_m'}
+
+
+def clutter_pattern(spec):
+    """Legacy names are internal placement patterns for the unified family."""
+    return spec.get('clutter_pattern', spec['layout'])
+
+
+def requires_approach_obstruction(spec, settings):
+    required = settings['require_approach_obstruction_families']
+    return spec['layout'] in required or clutter_pattern(spec) in required
 
 
 def target_settings(config, family):
@@ -44,7 +57,7 @@ def validate_target_scenes(config):
                 'depth_range_m', 'target_depth_range_m', 'panel_thickness_m',
                 'yaw_jitter_rad', 'clutter_yaw_jitter_rad',
                 'require_approach_obstruction_families', 'shelf_levels', 'other_shelf_height_m'}
-    if set(s) - {'family_parameters'} != required:
+    if set(s) - {'family_parameters', 'clutter_pattern_probabilities'} != required:
         raise ValueError(f'target_scenes fields must be {sorted(required)}')
     overrides = s.get('family_parameters')
     if overrides is not None and (not isinstance(overrides, dict)
@@ -61,10 +74,16 @@ def validate_target_scenes(config):
         if resolved['target_depth_range_m'][1] >= resolved['depth_range_m'][0]:
             raise ValueError(f'{family} target depth must leave space before its back/bottom panel')
     weights = s['families']
-    if (not isinstance(weights, dict) or not weights or set(weights) - set(FAMILIES)
+    if (not isinstance(weights, dict) or not weights or set(weights) - set(SUPPORTED_FAMILIES)
             or any(isinstance(v, bool) or not np.isfinite(v) or v < 0 for v in weights.values())
             or not np.isclose(sum(weights.values()), 1.)):
         raise ValueError('target_scenes.families must sum to one with supported names')
+    patterns = s.get('clutter_pattern_probabilities', DEFAULT_CLUTTER_PATTERNS)
+    if (not isinstance(patterns, dict) or not patterns
+            or set(patterns) - set(LEGACY_CLUTTER_PATTERNS)
+            or any(isinstance(v, bool) or not np.isfinite(v) or v < 0 for v in patterns.values())
+            or not np.isclose(sum(patterns.values()), 1.)):
+        raise ValueError('target_scenes.clutter_pattern_probabilities must sum to one')
     for key in ('radius_range_m', 'sphere_radius_range_m', 'goal_height_range_m', 'opening_width_range_m',
                 'opening_height_range_m', 'depth_range_m', 'target_depth_range_m'):
         a = np.asarray(s[key], dtype=float)
@@ -89,12 +108,6 @@ def validate_target_scenes(config):
         raise ValueError('multi_shelf requires at least two levels')
     if s['target_depth_range_m'][1] >= s['depth_range_m'][0]:
         raise ValueError('target depth must leave space before the back/bottom panel')
-    if t.get('generalization_scenes', {}).get('enabled', False):
-        raise ValueError('target_scenes and legacy generalization_scenes are mutually exclusive')
-    if t.get('path_scene_base_validation', {}).get('enabled', False):
-        raise ValueError('target_scenes must not run the legacy Base filter')
-    if config['train'].get('scene_prefetch', {}).get('enabled', False):
-        raise ValueError('target_scenes require scene_prefetch.enabled=false')
     if t['simple_reaching_mode'] or not t['blocking_obstacle_mode']:
         raise ValueError('target_scenes require an avoidance task')
     capacity = int(t['observation']['obstacle_set']['max_obstacles']) - int(
@@ -134,8 +147,18 @@ def prepare_target_request(env, spec=None):
         spec = dict(layout=family, static_obstacle_count=count, shape_plan=shapes,
                     shape_sampling_mode=mode,
                     compartment=int(rng.integers(s['shelf_levels'])) if family == 'multi_shelf' else 0)
+        if family == 'clutter':
+            patterns = s.get('clutter_pattern_probabilities', DEFAULT_CLUTTER_PATTERNS)
+            names = tuple(patterns)
+            spec['clutter_pattern'] = str(rng.choice(names, p=[patterns[k] for k in names]))
     spec = deepcopy(spec)
-    if set(spec) != {'layout', 'static_obstacle_count', 'shape_plan', 'shape_sampling_mode', 'compartment'}:
+    fields = {'layout', 'static_obstacle_count', 'shape_plan', 'shape_sampling_mode', 'compartment'}
+    if spec.get('layout') == 'clutter':
+        fields.add('clutter_pattern')
+        patterns = s.get('clutter_pattern_probabilities', DEFAULT_CLUTTER_PATTERNS)
+        if patterns.get(spec.get('clutter_pattern'), 0) <= 0:
+            raise ValueError('clutter pattern is outside the configured distribution')
+    if set(spec) != fields:
         raise ValueError('invalid target scene request fields')
     family, count = spec['layout'], spec['static_obstacle_count']
     if family not in s['families'] or s['families'][family] <= 0:
@@ -175,13 +198,13 @@ def target_goal_height_valid(env, position):
     family = spec['layout']
     s = target_settings(env.config, family)
     if family in CLUTTER_FAMILIES:
-        if (family in s['require_approach_obstruction_families']
+        if (requires_approach_obstruction(spec, s)
                 and np.linalg.norm(np.asarray(position)[:2] - env.episode_start_ee_position[:2])
                 <= s['radius_range_m'][0] + .12):
             return False
         height = position[2] - env.mounting_plane_height
         lower, upper = s['goal_height_range_m']
-        if family in s['require_approach_obstruction_families']:
+        if requires_approach_obstruction(spec, s):
             max_half_height = max(s['sphere_radius_range_m'][1] if kind == 'sphere'
                                   else sample_half_extents(kind, s['half_extents_max_m'])[2]
                                   for kind in spec['shape_plan'])
@@ -250,18 +273,18 @@ class TargetSceneGenerator:
         # observations stays fixed; a low sphere must not monopolise the only
         # blocking slot while a tall cylinder is forced onto a distant flank.
         order = (np.argsort([-h[2] for h in halves], kind='stable')
-                 if spec['layout'] in s['require_approach_obstruction_families']
+                 if requires_approach_obstruction(spec, s)
                  else np.arange(len(halves)))
         roles = np.empty(len(halves), dtype=int)
         roles[order] = np.arange(len(halves))
         for i, (kind, half) in enumerate(zip(spec['shape_plan'], halves, strict=True)):
             radius = rng.uniform(*s['radius_range_m'])
-            # Side-entry reserves one side as an entrance. Between-objects
-            # places flanks; staggered alternates depth and side, not just count.
+            # Internal placement variations of one clutter family. They do
+            # not define distinct tasks or distinct evaluation groups.
             angles = {'side_entry': [np.pi, np.pi/2, 0., -np.pi/2, np.pi/4],
                       'between_objects': [np.pi/2, -np.pi/2, np.pi, 0., 3*np.pi/4],
                       'staggered': [np.pi, np.pi/2, -np.pi/2, 0., 3*np.pi/4]}
-            angle = angles[spec['layout']][roles[i]] + rng.uniform(-.08, .08)
+            angle = angles[clutter_pattern(spec)][roles[i]] + rng.uniform(-.08, .08)
             xy = radius * np.array([np.cos(angle), np.sin(angle)])
             local = np.array([*xy, 0.])
             position = goal + axes @ local
@@ -374,13 +397,13 @@ class TargetSceneGenerator:
                     rejections['endpoint_envelopes'] += 1
                     continue
                 approach_blocked = self._approach_blocked(objects)
-                if (spec['layout'] in self.s['require_approach_obstruction_families']
+                if (requires_approach_obstruction(spec, self.s)
                         and not approach_blocked):
                     rejections['nominal_approach_clear'] += 1
                     continue
                 if len(objects) + int(e.mounting_plane_enabled) > e.max_obstacles:
                     raise ValueError('target scene exceeds observation capacity')
-                GeneralizationSceneGenerator.install(e, objects)
+                FrozenSceneReference.install(e, objects)
                 mesh_clear = True
                 for q in (initial_q, e.goal_joint_positions):
                     e._set_joint_state(q)
@@ -399,12 +422,14 @@ class TargetSceneGenerator:
                 # pure geometry values at the already checked endpoint poses.
                 e._target_scene_endpoint_envelopes = self.endpoints
                 e._target_scene_previous_tcp = e.episode_start_ee_position.copy()
-                e.generalization_scene_info = dict(scene_generation_version=6,
+                e.generalization_scene_info = dict(scene_generation_version=(7 if spec['layout']=='clutter' else 6),
                     target_scene_family=spec['layout'], scene_object_count=spec['static_obstacle_count'],
                     scene_primitive_count=len(objects), target_compartment_index=spec['compartment'],
                     target_scene_entry_crossed=False, target_scene_rejections=dict(rejections),
                     nominal_approach_blocked=approach_blocked,
                     **details)
+                if spec['layout'] == 'clutter':
+                    e.generalization_scene_info['clutter_pattern'] = spec['clutter_pattern']
                 return
             raise ObstacleSamplingError(f'target layout {spec["layout"]} rejected: {dict(rejections)}')
         finally:

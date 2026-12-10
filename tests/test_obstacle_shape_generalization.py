@@ -1,3 +1,4 @@
+from config_helpers import load_unit_config
 """Native shape geometry must agree across observations, prediction and physics."""
 from copy import deepcopy
 from pathlib import Path
@@ -17,11 +18,10 @@ from rl_risk_sac.simulation.obstacle_primitives import (
 from rl_risk_sac.utils.config import load_config
 
 ROOT = Path(__file__).resolve().parents[1]
-CONFIG = ROOT / 'configs/experiments/paper_s1_shape_count_mix_resume10m.yaml'
 
 
 def five_obstacle_config():
-    config = load_config(CONFIG)
+    config = load_unit_config()
     config['thesis']['static_obstacle_count_probabilities'] = {5: 1.}
     return config
 

@@ -17,7 +17,7 @@ SPEC.loader.exec_module(TRAINER)
 
 
 def test_continuation_uses_new_lr_anchors_and_preserves_parameters():
-    cfg = load_config(ROOT / 'configs/experiments/paper_full.yaml')
+    cfg = load_config(Path(__file__).resolve().parents[1] / 'configs/mainline/s0.yaml')
     cfg['device'] = 'cpu'
     cfg['device_selection']['print_summary'] = False
     cfg['ppo']['hidden_dims'] = [16, 16]

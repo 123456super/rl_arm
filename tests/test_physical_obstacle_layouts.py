@@ -1,3 +1,4 @@
+from config_helpers import load_unit_config
 from pathlib import Path
 
 import numpy as np
@@ -6,11 +7,10 @@ from rl_risk_sac.envs.thesis_static_obstacles import _obb_vertical_half_extent, 
 from rl_risk_sac.utils.config import load_config
 
 ROOT = Path(__file__).resolve().parents[1]
-CONFIG = ROOT / "configs/experiments/paper_s1_shape_count_mix_resume10m.yaml"
 
 
 def test_final_s1_uses_one_to_five_physical_mixed_obstacles():
-    thesis = load_config(CONFIG)["thesis"]
+    thesis = load_unit_config()["thesis"]
     assert thesis["obstacle_half_extents_min_m"] == [0.05, 0.05, 0.05]
     assert thesis["obstacle_half_extents_max_m"] == [0.15, 0.15, 0.15]
     assert thesis["static_obstacle_count_probabilities"] == {

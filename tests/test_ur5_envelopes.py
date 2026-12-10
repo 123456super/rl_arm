@@ -98,7 +98,7 @@ def test_rotated_query_matches_independent_mujoco_primitives():
 
 
 def test_static_scene_observation_prediction_and_step_share_eight_envelopes():
-    config = load_config(ROOT / "configs/experiments/paper_full.yaml")
+    config = load_config(Path(__file__).resolve().parents[1] / 'configs/mainline/s0.yaml')
     config["device"] = "cpu"; config["device_selection"]["print_summary"] = False
     config["thesis"]["stage"] = "s1"
     config["thesis"]["simple_reaching_mode"] = False
@@ -125,7 +125,7 @@ def test_static_scene_observation_prediction_and_step_share_eight_envelopes():
 
 
 def test_residual_omits_redundant_fields_without_changing_base_or_critic():
-    config = load_config(ROOT / "configs/experiments/paper_full.yaml")
+    config = load_config(Path(__file__).resolve().parents[1] / 'configs/mainline/s0.yaml')
     config["device"] = "cpu"
     config["device_selection"]["print_summary"] = False
     config["thesis"]["stage"] = "s1"
@@ -160,7 +160,7 @@ def test_residual_omits_redundant_fields_without_changing_base_or_critic():
     "ppo_envelope8_clearance_direction_delta8_nopose_noqdot_v20",
 ])
 def test_previous_residual_inputs_cannot_silently_resume(contract):
-    config = load_config(ROOT / "configs/experiments/paper_full.yaml")
+    config = load_config(Path(__file__).resolve().parents[1] / 'configs/mainline/s0.yaml')
     config["device"] = "cpu"
     config["device_selection"]["print_summary"] = False
     config["thesis"]["stage"] = "s1"
@@ -174,7 +174,7 @@ def test_previous_residual_inputs_cannot_silently_resume(contract):
 
 
 def test_first_envelope_plane_pair_is_not_measured_or_encoded_as_contact():
-    config = load_config(ROOT / "configs/experiments/paper_full.yaml")
+    config = load_config(Path(__file__).resolve().parents[1] / 'configs/mainline/s0.yaml')
     env = ThesisHomotopyEnv(config)
     try:
         env.configure_episode("none")
@@ -203,7 +203,7 @@ def test_first_envelope_plane_pair_is_not_measured_or_encoded_as_contact():
 
 
 def test_ignored_plane_slot_does_not_cap_external_clearance_or_base_prediction():
-    config = load_config(ROOT / "configs/experiments/paper_full.yaml")
+    config = load_config(Path(__file__).resolve().parents[1] / 'configs/mainline/s0.yaml')
     env = ThesisHomotopyEnv(config)
     try:
         env.configure_episode("none")
@@ -244,7 +244,7 @@ def test_ignored_plane_slot_does_not_cap_external_clearance_or_base_prediction()
 
 
 def test_plane_mesh_proximity_excludes_only_first_slot_and_keeps_true_contacts():
-    config = load_config(ROOT / "configs/experiments/paper_full.yaml")
+    config = load_config(Path(__file__).resolve().parents[1] / 'configs/mainline/s0.yaml')
     env = ThesisHomotopyEnv(config)
     try:
         env.configure_episode("none")

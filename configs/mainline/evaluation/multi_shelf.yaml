@@ -1,0 +1,213 @@
+includes:
+- ../common.yaml
+device: cuda:0
+thesis:
+  simple_reaching_mode: false
+  blocking_obstacle_mode: true
+  stage: s1
+  qdot_observation_scale: 0.5235987755982988
+  obstacle_half_extents_min_m:
+  - 0.05
+  - 0.05
+  - 0.05
+  obstacle_half_extents_max_m:
+  - 0.15
+  - 0.15
+  - 0.15
+  obstacle_speed: 0.05
+  dynamic_motion:
+    mode: one_way_linear
+  dynamic_prediction:
+    enabled: true
+    checkpoint: outputs/base_models/s2_obstacle_lstm_frozen_v1/obstacle_lstm_frozen.pt
+    window_start_s: 0.2
+  scene_sample_max_attempts: 256
+  residual_joint_delta_limit_rad: 0.10471975511965978
+  joint_motion_controller:
+    joint_velocity_limits_rad_s:
+    - 0.5235987755982988
+    - 0.5235987755982988
+    - 0.5235987755982988
+    - 0.5235987755982988
+    - 0.5235987755982988
+    - 0.5235987755982988
+    joint_acceleration_limits_rad_s2:
+    - 2.2689280275926285
+    - 2.2689280275926285
+    - 2.2689280275926285
+    - 2.2689280275926285
+    - 2.2689280275926285
+    - 2.2689280275926285
+  reward:
+    reference_proximity_mode: clearance_margin_envelope
+    reference_obstacle_clearance_weight: 20.0
+    reference_obstacle_clearance_power: 4.0
+    reference_clearance_guard_distance_m: 0.03
+    reference_clearance_guard_weight: 80.0
+    reference_obstacle_collision_entry_penalty: 100.0
+    reference_environment_collision_entry_penalty: 100.0
+    reference_environment_collision_penalty: 20.0
+    reference_clearance_margin_only: true
+    reference_clearance_process_minimum: true
+  observation:
+    base_clearance_prediction: true
+  static_obstacle_count_probabilities:
+    1: 0.2
+    2: 0.2
+    3: 0.2
+    4: 0.2
+    5: 0.2
+  static_obstacle_layout_probabilities:
+    legacy_blocking: 0.0
+    workspace_random: 0.0
+    grounded_path: 0.0
+    grounded_random: 0.0
+    suspended_path: 0.0
+    suspended_random: 0.0
+    physical_mixed: 1.0
+  obstacle_surface_clearance_min_m: 0.05
+  scene_mixture:
+    s1:
+      static: 0.4
+      hybrid: 0.6
+    s2:
+      static: 0.375
+      dynamic: 0.625
+  static_obstacle_shape_probabilities:
+    box: 0.25
+    cylinder: 0.3
+    sphere: 0.2
+    capsule: 0.25
+    ellipsoid: 0.0
+    polyhedron_octahedron: 0.0
+    polyhedron_prism: 0.0
+    polyhedron_beveled: 0.0
+  static_obstacle_box_episode_probability: 0.0
+  dynamic_obstacle_count: 1
+  dynamic_active_count: 1
+  dynamic_composition_pairing: false
+  dynamic_obstacle_spacing: synchronized
+  dynamic_endpoint_clearance_scope: current
+  hybrid_static_obstacle_count_probabilities: null
+  target_scenes:
+    enabled: true
+    families:
+      clutter: 0.0
+      side_entry: 0.0
+      between_objects: 0.0
+      staggered: 0.0
+      frame: 0.0
+      front_shelf: 0.0
+      top_box: 0.0
+      multi_shelf: 1.0
+    clutter_pattern_probabilities:
+      side_entry: 0.5
+      between_objects: 0.3
+      staggered: 0.2
+    family_parameters:
+      top_box:
+        opening_width_range_m:
+        - 0.6
+        - 0.8
+        depth_range_m:
+        - 0.6
+        - 0.8
+        opening_height_range_m:
+        - 0.22
+        - 0.32
+        target_depth_range_m:
+        - 0.04
+        - 0.08
+      multi_shelf:
+        opening_width_range_m:
+        - 0.5
+        - 0.7
+        opening_height_range_m:
+        - 0.36
+        - 0.46
+        depth_range_m:
+        - 0.32
+        - 0.42
+        target_depth_range_m:
+        - 0.06
+        - 0.12
+    max_layout_attempts: 24
+    radius_range_m:
+    - 0.25
+    - 0.38
+    half_extents_min_m:
+    - 0.04
+    - 0.04
+    - 0.1
+    half_extents_max_m:
+    - 0.08
+    - 0.08
+    - 0.2
+    sphere_radius_range_m:
+    - 0.1
+    - 0.16
+    surface_gap_m: 0.03
+    goal_height_range_m:
+    - 0.1
+    - 0.32
+    opening_width_range_m:
+    - 0.42
+    - 0.58
+    opening_height_range_m:
+    - 0.3
+    - 0.42
+    depth_range_m:
+    - 0.36
+    - 0.48
+    target_depth_range_m:
+    - 0.12
+    - 0.25
+    panel_thickness_m: 0.025
+    yaw_jitter_rad: 1.2
+    clutter_yaw_jitter_rad: 0.15
+    require_approach_obstruction_families:
+    - side_entry
+    - staggered
+    shelf_levels: 2
+    other_shelf_height_m: 0.2
+  target_dynamic:
+    enabled: true
+    reference_gate_checkpoint: outputs/base_models/s2_target_linear_structure_mix_rl_gate/scene_reference/rl_gate.pt
+    half_extents_m:
+    - 0.04
+    - 0.04
+    - 0.08
+    surface_gap_m: 0.02
+    initial_clearance_m: 0.05
+    earliest_contact_s: 1.2
+    max_candidates: 48
+    max_counterfactual_replays: 3
+  scene_reference_checkpoint: outputs/base_models/s2_target_linear_structure_mix_rl_gate/scene_reference/motion_policy.pt
+train:
+  total_steps: 10000000
+  save_interval: 200000
+  update_log_interval: 1
+  stage_transfer_action_std: 0.0135
+  resume_episode_fraction_min: 1.0
+  target_scene_prefetch:
+    enabled: false
+    num_workers: 8
+    capacity: 48
+    cpu_ids:
+    - 4
+    - 10
+    - 16
+    - 22
+    - 5
+    - 11
+    - 17
+    - 23
+    block_size: 16
+  environment_diagnostics: full
+ppo:
+  actor_lr: 1.0e-05
+  critic_lr: 4.0e-05
+  action_std_init: 0.017142857142857144
+  actor_lr_final: 5.0e-06
+  critic_lr_final: 2.0e-05
+  actor_lr_min: 5.0e-06

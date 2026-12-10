@@ -14,10 +14,7 @@ def test_transient_plane_contact_is_reported_penalized_and_does_not_terminate(
     bounded_controller,
 ):
     root = Path(__file__).resolve().parents[1]
-    cfg = load_config(
-        root / "configs/experiments/"
-        "paper_full.yaml"
-    )
+    cfg = load_config(Path(__file__).resolve().parents[1] / 'configs/mainline/s0.yaml')
     cfg["device"] = "cpu"
     cfg["device_selection"]["print_summary"] = False
     cfg["thesis"]["joint_motion_controller"]["enabled"] = bounded_controller

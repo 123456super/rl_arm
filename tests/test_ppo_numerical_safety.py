@@ -39,7 +39,7 @@ class PPONumericalSafetyTests(unittest.TestCase):
         torch.manual_seed(10)
 
     def agent(self, device="cpu"):
-        config = load_config(ROOT / "configs/experiments/paper_full.yaml")
+        config = load_config(Path(__file__).resolve().parents[1] / 'configs/mainline/s0.yaml')
         config["device"] = device
         config["ppo"].update(
             hidden_dims=[16, 16], epochs=3, minibatch_size=8, target_kl=.02
@@ -84,7 +84,7 @@ class PPONumericalSafetyTests(unittest.TestCase):
         return data
 
     def test_reference_optimizer_defaults(self):
-        config = load_config(ROOT / "configs/experiments/paper_full.yaml")
+        config = load_config(Path(__file__).resolve().parents[1] / 'configs/mainline/s0.yaml')
         config["device"] = "cpu"
         config["ppo"]["hidden_dims"] = [16, 16]
         agent = ThesisPPOAgent(REFERENCE_PPO_OBSERVATION_DIM, 6, config)
@@ -108,7 +108,7 @@ class PPONumericalSafetyTests(unittest.TestCase):
             TRAINER.fixed_discount_factors(rewards, 0.0)
 
     def test_actor_lr_tracks_smoothed_std_while_critic_remains_linear(self):
-        config = load_config(ROOT / "configs/experiments/paper_full.yaml")
+        config = load_config(Path(__file__).resolve().parents[1] / 'configs/mainline/s0.yaml')
         config["device"] = "cpu"
         config["ppo"].update(hidden_dims=[16, 16], actor_std_lr_ema_decay=.95)
         agent = ThesisPPOAgent(REFERENCE_PPO_OBSERVATION_DIM, 6, config)
@@ -135,7 +135,7 @@ class PPONumericalSafetyTests(unittest.TestCase):
         )
 
     def test_resume_budget_extension_cannot_raise_checkpoint_learning_rates(self):
-        config = load_config(ROOT / "configs/experiments/paper_full.yaml")
+        config = load_config(Path(__file__).resolve().parents[1] / 'configs/mainline/s0.yaml')
         config["device"] = "cpu"
         config["ppo"]["hidden_dims"] = [16, 16]
         source = ThesisPPOAgent(REFERENCE_PPO_OBSERVATION_DIM, 6, config)
@@ -425,6 +425,9 @@ class PPONumericalSafetyTests(unittest.TestCase):
             def __init__(self, config, seeds, **kwargs):
                 del kwargs
                 torch.save({"known_good": True}, checkpoint)
+
+            def set_training_diagnostics(self, mode):
+                self.diagnostics = mode
 
             def reset_many(self, contracts):
                 return {

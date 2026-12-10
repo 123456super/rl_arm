@@ -89,7 +89,7 @@ def _triangle_surface_samples(vertices: np.ndarray) -> np.ndarray:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--config", type=Path, default=Path("configs/experiments/paper_full.yaml"))
+    parser.add_argument("--config", type=Path, default=Path("configs/mainline/s0.yaml"))
     parser.add_argument("--output", type=Path)
     parser.add_argument("--strict", action="store_true", help="Fail if any sampled mesh point is uncovered.")
     args = parser.parse_args()

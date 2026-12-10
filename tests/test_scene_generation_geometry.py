@@ -1,3 +1,4 @@
+from config_helpers import load_unit_config
 """Scene rejection must keep float64 distances and the exact sampling stream."""
 from pathlib import Path
 from types import MethodType
@@ -41,7 +42,7 @@ def test_minimum_is_exact_through_mutation_eviction_and_shape_cache_reset(cache_
 
 
 def test_slow_scene_and_future_physics_match_full_closest_point_queries():
-    cfg = load_config(ROOT/'configs/experiments/paper_s1_shape_count_mix_resume10m.yaml')
+    cfg = load_unit_config()
     cfg['device'] = 'cpu'
     cfg['device_selection']['print_summary'] = False
     cfg['thesis']['static_obstacle_box_episode_probability'] = 0.0

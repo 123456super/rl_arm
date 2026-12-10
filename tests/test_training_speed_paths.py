@@ -1,3 +1,4 @@
+from config_helpers import load_unit_config
 """Fast scene screening and clearance caches preserve physical semantics."""
 from copy import deepcopy
 from pathlib import Path
@@ -20,7 +21,7 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 def config():
-    cfg = load_config(ROOT/'configs/experiments/paper_s1_shape_count_mix_resume10m.yaml')
+    cfg = load_unit_config()
     cfg['device'] = 'cpu'
     cfg['device_selection']['print_summary'] = False
     cfg['thesis']['horizon'] = 12

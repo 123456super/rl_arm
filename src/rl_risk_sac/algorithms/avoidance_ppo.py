@@ -13,8 +13,6 @@ from rl_risk_sac.tasks.reference_reaching import (
     REFERENCE_BASE_OBSERVATION_DIM,
     REFERENCE_VECTOR_ERROR_END,
     RESIDUAL_BASE_OBSERVATION_DIM,
-    RESIDUAL_HANDOFF_GOAL_BASE_M,
-    compose_base_residual_action,
     obstacle_feature_dim,
     reference_ppo_observation_dim,
 )
@@ -494,42 +492,6 @@ class AvoidancePPOAgent(PPOTrainingCore):
             'residual_actions': residual.cpu().numpy().astype(np.float32),
         }
 
-    @torch.no_grad()
-    def act_for_deployment(
-        self,
-        observations: np.ndarray,
-        goal_position_errors: np.ndarray,
-        *,
-        residual_cutoff_position_m: float | None = RESIDUAL_HANDOFF_GOAL_BASE_M,
-        base_handoff_latched: np.ndarray | None = None,
-    ):
-        """Return deterministic actions using the final Base handoff contract.
-
-        Robot-facing inference, deterministic evaluation, and visualization
-        must use this method instead of directly adding Base and Residual.
-        ``None`` disables handoff only for an explicit full-Residual ablation.
-        """
-        policy_actions, log_prob, values, policy = self.act(
-            observations,
-            deterministic=True,
-        )
-        residual_actions = policy["residual_actions"]
-        base_actions = policy_actions - residual_actions
-        executed_actions, residual_authority = compose_base_residual_action(
-            base_actions,
-            residual_actions,
-            goal_position_errors,
-            residual_cutoff_position_m=residual_cutoff_position_m,
-            base_handoff_latched=base_handoff_latched,
-        )
-        policy = dict(policy)
-        policy.update({
-            "base_actions": base_actions,
-            "policy_actions": policy_actions,
-            "residual_authority": residual_authority,
-            "base_handoff_latched": residual_authority == 0.0,
-        })
-        return executed_actions, log_prob, values, policy
 
 
     def state_dict(self) -> dict[str, Any]:

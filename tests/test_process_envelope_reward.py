@@ -1,3 +1,4 @@
+from config_helpers import load_unit_config
 """Experiment A: physical-substep envelope minima replace endpoint costs."""
 from copy import deepcopy
 from pathlib import Path
@@ -11,11 +12,10 @@ from rl_risk_sac.tasks.reference_reaching import clearance_margin_penalty
 from rl_risk_sac.utils.config import load_config, validate_config
 
 ROOT = Path(__file__).resolve().parents[1]
-CONFIG = ROOT / "configs/experiments/paper_s1_shape_count_mix_resume10m.yaml"
 
 
 def config():
-    cfg = load_config(CONFIG)
+    cfg = load_unit_config()
     cfg["device"] = "cpu"
     cfg["device_selection"]["print_summary"] = False
     return cfg

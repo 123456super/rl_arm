@@ -19,7 +19,7 @@ from rl_risk_sac.utils.config import load_config
 
 class EnvelopeFollowingTests(unittest.TestCase):
     def setUp(self):
-        config = load_config(ROOT / "configs/experiments/paper_full.yaml")
+        config = load_config(Path(__file__).resolve().parents[1] / 'configs/mainline/s0.yaml')
         config["device"] = "cpu"
         config["device_selection"]["print_summary"] = False
         self.env = ThesisHomotopyEnv(config)

@@ -10,8 +10,8 @@ import torch
 from torch import nn
 
 from rl_risk_sac.algorithms.networks import ObstacleSetEncoder, mlp
-from rl_risk_sac.risk.static_gate import (
-    STATE_DIM, RiskSettings, checkpoint_sha256, risk_contract, risk_features, candidate_features,
+from rl_risk_sac.risk.common import (
+    STATE_DIM, checkpoint_sha256, execution_contract, risk_features, candidate_features,
 )
 
 GATE_FORMAT = 'rl_risk_sac.static_rl_gate.v1'
@@ -31,11 +31,11 @@ def freeze_policy(policy):
 
 def load_frozen_context(checkpoint, scene_config, *, env_type=None, render_mode=None):
     from rl_risk_sac.algorithms.thesis_ppo import ThesisPPOAgent
-    from rl_risk_sac.envs.generalization_scenes import validate_scene_reference_actor
     from rl_risk_sac.envs.thesis_homotopy_env_reduced_observation import ThesisHomotopyEnv
     from rl_risk_sac.utils.config import deep_update, load_config
     payload = torch.load(checkpoint, map_location='cpu', weights_only=False)
-    cfg = deepcopy(payload['config'])
+    from rl_risk_sac.utils.checkpoint_config import normalize_config
+    cfg = normalize_config(payload['config'])
     if payload.get('stage', cfg['thesis']['stage']) != 's1':
         raise ValueError('RL gate v1 requires a frozen S1 Base+Residual checkpoint')
     deep_update(cfg, load_config(scene_config))
@@ -48,7 +48,6 @@ def load_frozen_context(checkpoint, scene_config, *, env_type=None, render_mode=
         policy = ThesisPPOAgent(env.observation_space.shape[0], 6, cfg)
         policy.load_state_dict(payload['agent'])
         freeze_policy(policy)
-        validate_scene_reference_actor(policy, cfg)
         return env, policy
     except Exception:
         env.close()
@@ -198,9 +197,8 @@ class GateEpisode:
 
 def gate_contract(env, policy_sha256, reward_settings):
     # Reuse compiled geometry/execution hashing, without a supervised forecast.
-    contract = risk_contract(env, policy_sha256, RiskSettings(env.control_dt))
-    for key in ('horizon_s', 'failure', 'state_dim'):
-        contract.pop(key)
+    contract = execution_contract(env, policy_sha256)
+    contract.pop('state_dim')
     contract.update(kind=GATE_FORMAT, state_dim=GATE_STATE_DIM,
         features='q_qdot_pose_controller_previous_mode_valid_remaining_time_pose_hold_base_residual_v1',
         actions=['pure_base', 'full_base_plus_residual'], task_horizon_steps=env.horizon,

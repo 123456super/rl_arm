@@ -1,0 +1,73 @@
+includes:
+- common.yaml
+device: cuda:auto
+thesis:
+  simple_reaching_mode: true
+  blocking_obstacle_mode: false
+  stage: s0
+  qdot_observation_scale: 0.17453292519943295
+  obstacle_half_extents_min_m:
+  - 0.075
+  - 0.075
+  - 0.075
+  obstacle_half_extents_max_m:
+  - 0.075
+  - 0.075
+  - 0.075
+  obstacle_speed: 0.1
+  dynamic_motion:
+    mode: smooth_linear_oscillation
+  dynamic_prediction:
+    enabled: false
+    checkpoint: null
+  scene_sample_max_attempts: 8
+  residual_joint_delta_limit_rad: null
+  joint_motion_controller:
+    joint_velocity_limits_rad_s:
+    - 0.17453292519943295
+    - 0.17453292519943295
+    - 0.17453292519943295
+    - 0.17453292519943295
+    - 0.17453292519943295
+    - 0.17453292519943295
+    joint_acceleration_limits_rad_s2:
+    - 0.3490658503988659
+    - 0.3490658503988659
+    - 0.3490658503988659
+    - 0.3490658503988659
+    - 0.3490658503988659
+    - 0.3490658503988659
+  reward:
+    reference_proximity_mode: legacy_base_gated
+    reference_obstacle_clearance_weight: 1.0
+    reference_obstacle_clearance_power: 1.0
+    reference_clearance_guard_distance_m: 0.01
+    reference_clearance_guard_weight: 0.0
+    reference_obstacle_collision_entry_penalty: 20.0
+    reference_environment_collision_entry_penalty: 10.0
+    reference_environment_collision_penalty: 10.0
+  observation:
+    base_clearance_prediction: false
+  static_obstacle_count_probabilities:
+    1: 1.0
+  static_obstacle_layout_probabilities:
+    legacy_blocking: 1.0
+  obstacle_surface_clearance_min_m: 0.05
+  scene_mixture:
+    s1:
+      static: 1.0
+    s2:
+      static: 0.375
+      dynamic: 0.625
+train:
+  total_steps: 11000000
+  save_interval: 25000
+  update_log_interval: 10
+  stage_transfer_action_std: 0.03
+ppo:
+  actor_lr: 5.0e-06
+  critic_lr: 2.0e-05
+  action_std_init: 0.06
+  actor_lr_final: 3.0e-06
+  critic_lr_final: 1.0e-05
+  actor_lr_min: 3.0e-06

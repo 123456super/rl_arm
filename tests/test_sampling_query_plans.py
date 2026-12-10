@@ -9,7 +9,7 @@ import pytest
 from test_mujoco_speed_paths import config, compatibility_mesh_clearances
 from rl_risk_sac.envs.thesis_homotopy_env_reduced_observation import ThesisHomotopyEnv
 from rl_risk_sac.simulation import mujoco_backend as sim
-from rl_risk_sac.simulation import distance_pairs
+from rl_risk_sac.simulation import distance_pairs, mujoco_queries
 
 
 @pytest.fixture
@@ -166,7 +166,8 @@ def test_scene_serialization_discards_query_plans_and_rebuilds_native_addresses(
 def test_scoped_mesh_and_contact_plans_prepare_once_keep_pose_fresh_and_cleanup(env):
     q, _ = env.robot.joint_state_exact()
     with patch.object(sim, 'prepareMappedLinkDistances', wraps=sim.prepareMappedLinkDistances) as mesh, \
-            patch.object(sim, 'prepareCollisionFlags', wraps=sim.prepareCollisionFlags) as contacts:
+            patch.object(sim, 'prepareCollisionFlags', wraps=sim.prepareCollisionFlags) as contacts, \
+            patch.object(mujoco_queries, 'prepareCollisionFlags', contacts):
         with pytest.raises(RuntimeError, match='scope probe'):
             with env._prepared_process_envelopes(True):
                 for pose in [q, q + .05, q - .02]:

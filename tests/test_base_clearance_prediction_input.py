@@ -1,3 +1,4 @@
+from config_helpers import load_unit_config
 """Controller-aware eight-envelope predictions, without joint gradients."""
 from copy import deepcopy
 from pathlib import Path
@@ -14,11 +15,10 @@ from rl_risk_sac.tasks.reference_reaching import REFERENCE_PPO_OBSERVATION_DIM
 from rl_risk_sac.tasks.s0_reaching import S0_OBSERVATION_DIM
 from rl_risk_sac.utils.config import load_config, validate_config
 
-CONFIG = Path(__file__).resolve().parents[1] / 'configs/experiments/paper_s1_shape_count_mix_resume10m.yaml'
 
 
 def config():
-    cfg = load_config(CONFIG)
+    cfg = load_unit_config()
     cfg['device'] = 'cpu'
     cfg['device_selection']['print_summary'] = False
     cfg['ppo'].update(epochs=1, minibatch_size=4)
@@ -122,9 +122,6 @@ def test_live_predictions_are_repeatable_and_preserve_controller_and_rng():
             np.testing.assert_array_equal(before, after)
         assert env.rng.bit_generator.state == rng_before
         assert not hasattr(env, 'nearest_clearance_gradient')
-        # Deployment retains the existing 25 mm handoff.
-        action, _, _, policy = agent.act_for_deployment(prepared, np.array([.02]))
-        np.testing.assert_allclose(action, policy['base_actions'])
     finally:
         env.close()
 

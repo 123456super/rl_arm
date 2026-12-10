@@ -1,3 +1,4 @@
+from config_helpers import load_unit_config
 """Regression tests for the sole supported FTP4RM reference-PPO path."""
 
 from copy import deepcopy
@@ -36,8 +37,6 @@ from rl_risk_sac.tasks.reference_reaching import (
     reference_ppo_reward,
     composition_saturation_penalty,
     residual_action_penalty,
-    compose_base_residual_action,
-    residual_handoff_authority,
 )
 from rl_risk_sac.utils.config import load_config
 
@@ -47,7 +46,7 @@ ROOT = Path(__file__).resolve().parents[1]
 
 class ReferenceS0Tests(unittest.TestCase):
     def setUp(self):
-        self.config = load_config(ROOT / "configs/experiments/paper_full.yaml")
+        self.config = load_config(Path(__file__).resolve().parents[1] / 'configs/mainline/s0.yaml')
         self.config["device"] = "cpu"
         self.config["device_selection"]["print_summary"] = False
         self.env = ThesisHomotopyEnv(self.config)
@@ -266,10 +265,7 @@ class ReferenceS0Tests(unittest.TestCase):
         self.assertEqual(before[6:], after[6:])
 
     def test_horizontal_tool_s0_config_is_consolidated(self):
-        config = load_config(
-            ROOT / "configs/experiments/"
-            "paper_full.yaml"
-        )
+        config = load_config(Path(__file__).resolve().parents[1] / 'configs/mainline/s0.yaml')
         thesis = config["thesis"]
         controller = thesis["joint_motion_controller"]
         smoothing = controller["trajectory_smoothing"]
@@ -304,10 +300,7 @@ class ReferenceS0Tests(unittest.TestCase):
         self.assertAlmostEqual(config["ppo"]["action_std_init"], 0.06)
 
     def test_base_clearance_prediction_uses_reachable_cb31_position(self):
-        config = load_config(
-            ROOT / "configs/experiments/"
-            "paper_s1_shape_count_mix_resume10m.yaml"
-        )
+        config = load_unit_config()
         config["device"] = "cpu"
         config["device_selection"]["print_summary"] = False
         env = ThesisHomotopyEnv(config)
@@ -356,9 +349,7 @@ class ReferenceS0Tests(unittest.TestCase):
             env.close()
 
     def test_cb31_scheduler_updates_at_125hz_and_holds_at_240hz(self):
-        config = load_config(
-            ROOT / "configs/experiments/paper_full.yaml"
-        )
+        config = load_config(Path(__file__).resolve().parents[1] / 'configs/mainline/s0.yaml')
         config["device"] = "cpu"
         config["device_selection"]["print_summary"] = False
         env = ThesisHomotopyEnv(config)
@@ -1060,42 +1051,8 @@ class ReferenceS0Tests(unittest.TestCase):
         self.assertAlmostEqual(outside_overflow, 1.0 / 6.0)
         self.assertAlmostEqual(outside_cost, 1.0 / 3.0)
 
-    def test_residual_handoff_requires_both_near_goal_and_safe_clearance(self):
-        self.assertEqual(residual_handoff_authority(0.025, 0.10), 0.0)
-        self.assertEqual(residual_handoff_authority(0.035, 0.10), 1.0)
-        self.assertEqual(residual_handoff_authority(0.025, 0.08), 1.0)
-        self.assertAlmostEqual(
-            residual_handoff_authority(0.030, 0.09), 0.5
-        )
 
-    def test_deployment_action_hands_control_to_base_inside_25_mm(self):
-        base = np.asarray([[0.1, -0.2], [0.3, -0.4]], dtype=np.float32)
-        residual = np.asarray([[0.5, 0.6], [-0.1, 0.2]], dtype=np.float32)
-        action, authority = compose_base_residual_action(
-            base, residual, np.asarray([0.025, 0.025001])
-        )
-        np.testing.assert_allclose(authority, [0.0, 1.0])
-        np.testing.assert_allclose(action[0], base[0])
-        np.testing.assert_allclose(action[1], base[1] + residual[1])
 
-    def test_deployment_agent_uses_shared_handoff_composer(self):
-        config = deepcopy(self.config)
-        config["thesis"]["stage"] = "s1"
-        agent = ThesisPPOAgent(REFERENCE_PPO_OBSERVATION_DIM, 6, config)
-        observation = np.zeros((2, REFERENCE_PPO_OBSERVATION_DIM), dtype=np.float32)
-        with patch.object(agent, "act") as act:
-            total = np.full((2, 6), 0.3, dtype=np.float32)
-            residual = np.full((2, 6), 0.2, dtype=np.float32)
-            act.return_value = (
-                total, np.zeros(2), np.zeros(2),
-                {"residual_actions": residual},
-            )
-            executed, _logp, _values, policy = agent.act_for_deployment(
-                observation, np.asarray([0.01, 0.10], dtype=np.float32)
-            )
-        np.testing.assert_allclose(executed[0], 0.1)
-        np.testing.assert_allclose(executed[1], 0.3)
-        np.testing.assert_allclose(policy["residual_authority"], [0.0, 1.0])
 
     def test_s1_obstacle_collision_terminates_immediately(self):
         self.env.simple_reaching_mode = False

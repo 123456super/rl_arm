@@ -1,3 +1,4 @@
+from config_helpers import load_unit_config
 """Distance hot-path optimization must not change geometry or Experiment A."""
 from copy import deepcopy
 from pathlib import Path
@@ -152,7 +153,7 @@ def test_multi_obb_distances_exactly_match_rowwise_with_cache_and_capacity_growt
 
 @pytest.mark.parametrize('scene,count', [('static', 1), ('static', 2), ('none', 1), ('dynamic', 1), ('hybrid', 1)])
 def test_full_process_reward_prediction_controller_and_physics_match_legacy(scene, count):
-    cfg = load_config(ROOT/'configs/experiments/paper_s1_shape_count_mix_resume10m.yaml')
+    cfg = load_unit_config()
     cfg['device'] = 'cpu'
     cfg['device_selection']['print_summary'] = False
     cfg['thesis']['static_obstacle_count_probabilities'] = {count: 1.}

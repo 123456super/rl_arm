@@ -1,3 +1,4 @@
+from config_helpers import load_unit_config
 from pathlib import Path
 import pickle
 
@@ -14,7 +15,7 @@ ROOT = Path(__file__).resolve().parents[1]
 
 @pytest.fixture
 def environments():
-    cfg = load_config(ROOT / 'configs/experiments/paper_s1_shape_count_mix_resume10m.yaml')
+    cfg = load_unit_config()
     cfg['device'] = 'cpu'
     cfg['device_selection']['print_summary'] = False
     cfg['thesis']['static_obstacle_count_probabilities'] = {2: 1.}

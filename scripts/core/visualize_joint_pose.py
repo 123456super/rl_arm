@@ -28,7 +28,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument(
         "--config",
         type=Path,
-        default=Path("configs/experiments/paper_full.yaml"),
+        default=Path("configs/mainline/s0.yaml"),
     )
     parser.add_argument(
         "--joint-degrees",

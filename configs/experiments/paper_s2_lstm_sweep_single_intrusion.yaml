@@ -1,6 +1,0 @@
-# Stress cohort: only the initial obstacle pose must clear start/goal robot poses.
-# Future obstacle motion may enter the goal region. Real reset contacts remain rejected.
-includes:
-  - paper_s2_lstm_sweep_single.yaml
-thesis:
-  dynamic_endpoint_clearance_scope: current

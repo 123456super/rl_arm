@@ -1,3 +1,4 @@
+from config_helpers import load_unit_config
 """30 mm margin curve, validation and reward integration."""
 from pathlib import Path
 
@@ -9,7 +10,6 @@ from rl_risk_sac.tasks.reference_reaching import clearance_margin_penalty, refer
 from rl_risk_sac.utils.config import load_config, validate_config
 
 ROOT = Path(__file__).resolve().parents[1]
-CONFIG = ROOT / "configs/experiments/paper_s1_shape_count_mix_resume10m.yaml"
 
 
 def penalty(values, **changes):
@@ -97,7 +97,7 @@ def test_invalid_values_and_parameters(values, changes):
     ("reference_proximity_mode", "dual_zone_envelope"),
 ])
 def test_config_validation(key, value):
-    cfg = load_config(CONFIG)
+    cfg = load_unit_config()
     cfg["thesis"]["reward"][key] = value
     with pytest.raises(ValueError):
         validate_config(cfg)
@@ -108,7 +108,7 @@ def test_config_validation(key, value):
     (.029, 21.68888888888889), (.02, 44.888888888888886),
 ])
 def test_margin_is_deducted_once_and_keeps_collision_costs(distance, near):
-    config = load_config(CONFIG)
+    config = load_unit_config()
     reward_config = config["thesis"]["reward"]
     parameters = dict(reward_config)
     parameters["reference_clearance_process_minimum"] = False

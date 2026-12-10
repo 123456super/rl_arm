@@ -159,7 +159,7 @@ def test_only_gate_learns_and_categorical_policy_improves_a_known_selection_prob
 def test_gate_checkpoint_roundtrip_and_contract_rejection(scene, tmp_path):
     env, obs, _ = scene
     policy_path = tmp_path / 'motion.pt'; policy_path.write_bytes(b'motion-policy')
-    from rl_risk_sac.risk.static_gate import checkpoint_sha256
+    from rl_risk_sac.risk.common import checkpoint_sha256
     expected = gate_contract(env, checkpoint_sha256(policy_path), GateRewardSettings())
     network = GateActorCritic(hidden=(16, 16))
     target = tmp_path / 'gate.pt'

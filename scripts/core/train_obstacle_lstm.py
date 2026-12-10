@@ -26,7 +26,7 @@ from rl_risk_sac.utils.config import load_config  # noqa: E402
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser()
     parser.add_argument(
-        "--config", default="configs/experiments/paper_s2_lstm_training.yaml"
+        "--config", default="configs/mainline/lstm.yaml"
     )
     parser.add_argument("--output-dir", help="Optional operational output override")
     parser.add_argument("--device", help="Optional operational device override")

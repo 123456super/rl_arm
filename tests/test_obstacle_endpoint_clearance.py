@@ -1,3 +1,4 @@
+from config_helpers import load_unit_config
 """Full-arm endpoint buffers and the prediction-free 50-D Residual contract."""
 from copy import deepcopy
 from pathlib import Path
@@ -13,11 +14,10 @@ from rl_risk_sac.envs.thesis_homotopy_env_reduced_observation import ThesisHomot
 from rl_risk_sac.tasks.reference_reaching import REFERENCE_PPO_OBSERVATION_DIM
 from rl_risk_sac.utils.config import load_config, validate_config
 
-CONFIG = Path(__file__).resolve().parents[1] / 'configs/experiments/paper_s1_shape_count_mix_resume10m.yaml'
 
 
 def config():
-    result = load_config(CONFIG)
+    result = load_unit_config()
     result['device'] = 'cpu'
     result['device_selection']['print_summary'] = False
     # These regression cases intentionally exercise the historical no-prediction contract.

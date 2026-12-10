@@ -8,18 +8,17 @@ from typing import Any
 import numpy as np
 import yaml
 
+from rl_risk_sac.utils.checkpoint_config import normalize_config
 from rl_risk_sac.utils.runtime_config import RuntimeConfig
 from rl_risk_sac.utils.obstacle_counts import hybrid_static_count_distribution, dynamic_obstacle_count, dynamic_active_count
-from rl_risk_sac.envs.scene_prefetch import validate_scene_prefetch
 from rl_risk_sac.simulation.obstacle_primitives import shape_probabilities, box_rehearsal_probability
-from rl_risk_sac.envs.generalization_scenes import validate_generalization_scenes
 from rl_risk_sac.envs.target_scenes import validate_target_scenes
 from rl_risk_sac.envs.target_dynamic_scenes import validate_target_dynamic_scenes
 from rl_risk_sac.envs.target_scene_prefetch import validate_target_scene_prefetch
 
 
 def load_config(path: str | Path) -> dict[str, Any]:
-    config = _load_config_with_includes(Path(path))
+    config = normalize_config(_load_config_with_includes(Path(path)))
     validate_config(config)
     return config
 
@@ -71,7 +70,6 @@ def validate_config(config: dict[str, Any]) -> None:
     if unknown:
         raise KeyError(f"obsolete or unknown top-level config sections: {sorted(unknown)}")
     simulation = config.get("thesis", {})
-    validate_generalization_scenes(config)
     validate_target_scenes(config)
     validate_target_dynamic_scenes(config)
     validate_target_scene_prefetch(config)
@@ -310,7 +308,7 @@ def validate_config(config: dict[str, Any]) -> None:
         )
     obsolete_thesis = {
         "protocol", "self_safety_projection", "joint_pose_curriculum",
-        "action_limit_rad",
+        "action_limit_rad", "generalization_scenes", "path_scene_base_validation",
     } & set(thesis)
     if obsolete_thesis:
         raise KeyError(
@@ -502,7 +500,6 @@ def validate_config(config: dict[str, Any]) -> None:
             or reward.get('reference_clearance_improvement_weight', 0.) != 0
             or reward.get('reference_clearance_degradation_weight', 0.) != 0):
         raise ValueError('minimal diagnostics requires process-envelope rewards without clearance progress')
-    validate_scene_prefetch(config)
     if int(train.get("scene_reset_max_attempts", 16)) < 1:
         raise ValueError("train.scene_reset_max_attempts must be positive")
     for name in ("num_envs", "rollout_length", "save_interval", "update_log_interval"):

@@ -103,14 +103,6 @@ class S0PPOAgent(PPOTrainingCore):
             "residual_actions": np.zeros_like(executed),
         }
 
-    @torch.no_grad()
-    def act_for_deployment(self, observations, goal_position_errors, *, residual_cutoff_position_m=None,
-                           base_handoff_latched=None):
-        actions, logp, values, policy = self.act(observations, deterministic=True)
-        policy.update(base_actions=actions.copy(), policy_actions=actions.copy(),
-                      residual_authority=np.zeros(actions.shape[:-1], dtype=np.float32),
-                      base_handoff_latched=np.zeros(actions.shape[:-1], dtype=bool))
-        return actions, logp, values, policy
 
     def state_dict(self):
         return {

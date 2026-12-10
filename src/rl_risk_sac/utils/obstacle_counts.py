@@ -16,7 +16,7 @@ def hybrid_static_count_distribution(thesis):
     items=[]
     for key,value in raw.items():
         count=int(key);weight=float(value)
-        minimum = 0 if thesis.get('generalization_scenes', {}).get('enabled', False) else 1
+        minimum = 1
         if isinstance(key,bool) or float(key)!=count or not minimum<=count<=capacity:
             raise ValueError('hybrid static counts must leave room for the dynamic obstacle and mounting plane')
         if not np.isfinite(weight) or weight<0:

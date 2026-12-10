@@ -1,3 +1,4 @@
+from config_helpers import load_unit_config
 """Sampling recovery must preserve categories, bounds and fatal errors."""
 from copy import deepcopy
 from pathlib import Path
@@ -6,7 +7,6 @@ from unittest.mock import patch
 import numpy as np
 import pytest
 
-from scripts.core.train_thesis_ppo import BasePathSceneValidator
 from rl_risk_sac.envs.parallel_thesis_env import (
     ParallelThesisEnvPool, RemoteEnvironmentError, SceneSamplingResetError,
 )
@@ -14,12 +14,11 @@ from rl_risk_sac.envs.thesis_homotopy_env_reduced_observation import ThesisHomot
 from rl_risk_sac.envs.thesis_static_obstacles import ObstacleSamplingError
 from rl_risk_sac.utils.config import load_config, validate_config
 
-CONFIG = Path(__file__).resolve().parents[1] / 'configs/experiments/paper_s1_shape_count_mix_resume10m.yaml'
 SPEC = {'layout': 'grounded_path', 'static_obstacle_count': 1, 'physical_layout_plan': ()}
 
 
 def config():
-    cfg = load_config(CONFIG)
+    cfg = load_unit_config()
     cfg['device'] = 'cpu'
     cfg['device_selection']['print_summary'] = False
     cfg['thesis']['static_obstacle_box_episode_probability'] = 0.0
@@ -131,40 +130,10 @@ class Pool:
         return {i: (np.zeros(3), {}) for i in requests}
 
 
-@pytest.mark.parametrize('fail_first', [False, True])
-def test_validator_retries_same_category_and_replays_exact_original_contract(fail_first):
-    cfg = config()
-    pool = Pool(fail_first=fail_first)
-    validator = BasePathSceneValidator(pool, Agent(), cfg)
-    original = {0: {'scene': 'static', 'terminate_on_success': False}}
-    validator.reset_many(original)
-    assert original == {0: {'scene': 'static', 'terminate_on_success': False}}
-    if fail_first:
-        assert pool.calls[1][0][0]['obstacle_sampling_spec'] == SPEC
-        assert pool.calls[1][1] != pool.calls[0][1]
-    # Never insert a new forced spec into exact-seed replay of an unforced reset.
-    assert pool.replays[0] == pool.calls[-1]
-    assert validator.sampling_retries == int(fail_first)
 
 
-def test_sampling_recovery_also_works_without_base_validation():
-    cfg = config()
-    cfg['thesis']['path_scene_base_validation']['enabled'] = False
-    pool = Pool(fail_first=True)
-    result = BasePathSceneValidator(pool, Agent(), cfg).reset_many({0: {'scene': 'static'}})
-    assert 0 in result
-    assert pool.calls[1][0][0]['obstacle_sampling_spec'] == SPEC
-    assert not pool.replays
 
 
-def test_persistent_infeasibility_stops_explicitly_without_relaxing_or_looping_forever():
-    cfg = config()
-    cfg['train']['scene_reset_max_attempts'] = 2
-    pool = Pool(always_fail=True)
-    with pytest.raises(RuntimeError, match='worker 0 after 2 reset attempts'):
-        BasePathSceneValidator(pool, Agent(), cfg).reset_many({0: {'scene': 'static'}})
-    assert len(pool.calls) == 2
-    assert pool.calls[-1][0][0]['obstacle_sampling_spec'] == SPEC
 
 
 @pytest.mark.parametrize('section,key', [('train', 'scene_reset_max_attempts'),

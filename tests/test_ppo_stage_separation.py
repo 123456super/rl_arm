@@ -25,9 +25,8 @@ def one_thread():
 
 
 def config(stage):
-    path = (ROOT / "configs/experiments/paper_full.yaml" if stage == "s0" else
-            ROOT / "configs/experiments/paper_s1_shape_count_mix_resume10m.yaml")
-    cfg = load_config(path)
+    from config_helpers import load_unit_config
+    cfg = load_config(ROOT / "configs/mainline/s0.yaml") if stage == "s0" else load_unit_config()
     cfg["device"] = "cpu"
     cfg["device_selection"]["print_summary"] = False
     cfg["thesis"]["stage"] = stage

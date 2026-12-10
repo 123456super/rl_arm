@@ -76,7 +76,7 @@ def initialize_gate_weights(learner, payload, contract):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--config', type=Path, default=Path('configs/experiments/paper_s1_rl_gate.yaml'))
+    parser.add_argument('--config', type=Path, default=Path('configs/mainline/gate.yaml'))
     parser.add_argument('--checkpoint', type=Path, help='Frozen S1 motion policy, never updated.')
     parser.add_argument('--output', type=Path, required=True)
     parser.add_argument('--steps', type=int, help='Additional gate environment steps, including after --resume.')
@@ -206,7 +206,8 @@ def main():
             pool.set_training_diagnostics(cfg['train'].get('environment_diagnostics', 'full'))
             if cfg['train'].get('target_scene_prefetch', {}).get('enabled', False):
                 prefetch = TargetScenePrefetch(pool, cfg,
-                    state=None if payload is None else payload.get('scene_prefetch'))
+                    state=None if payload is None else payload.get('scene_prefetch'),
+                    checkpoint_config=None if payload is None else payload.get('config'))
                 resources.callback(prefetch.close)
             def reset_workers(workers):
                 nonlocal next_scene_seed

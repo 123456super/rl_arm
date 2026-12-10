@@ -12,7 +12,6 @@ from rl_risk_sac.envs.thesis_homotopy_env_reduced_observation import ThesisHomot
 from rl_risk_sac.utils.config import load_config, validate_config
 
 ROOT = Path(__file__).resolve().parents[1]
-CONFIG = ROOT / 'configs/experiments/paper_full.yaml'
 
 
 def test_runtime_has_no_pybullet_imports():
@@ -27,7 +26,7 @@ def test_runtime_has_no_pybullet_imports():
 
 @pytest.fixture
 def env():
-    config = load_config(CONFIG)
+    config = load_config(Path(__file__).resolve().parents[1] / 'configs/mainline/s0.yaml')
     config['device'] = 'cpu'
     config['device_selection']['print_summary'] = False
     environment = ThesisHomotopyEnv(config)
@@ -40,7 +39,7 @@ def env():
 
 
 def test_only_mujoco_backend_and_valid_servo_settings_are_accepted():
-    config = load_config(CONFIG)
+    config = load_config(Path(__file__).resolve().parents[1] / 'configs/mainline/s0.yaml')
     assert config['thesis']['simulation_backend'] == 'mujoco'
     for value in ('pybullet', 'other'):
         invalid = deepcopy(config)

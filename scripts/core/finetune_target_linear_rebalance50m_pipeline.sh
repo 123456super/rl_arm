@@ -36,10 +36,10 @@ for name in ('motion_policy.pt', 'rl_gate.pt'):
     weights[name] = dict(source=str(source / name),
                          sha256=hashlib.sha256(destination.read_bytes()).hexdigest())
 for name, config in (
-    ('residual_config.json', 'paper_s2_target_linear_rebalance_finetune50m.yaml'),
-    ('gate_config.json', 'paper_s2_target_linear_rebalance50m_gate3m.yaml'),
+    ('residual_config.json', 'residual.yaml'),
+    ('gate_config.json', 'gate.yaml'),
 ):
-    (output / name).write_text(json.dumps(load_config(Path('configs/experiments') / config),
+    (output / name).write_text(json.dumps(load_config(Path('configs/mainline') / config),
                                          ensure_ascii=False, indent=2)+'\n')
 (output / 'initialization' / 'sources.json').write_text(json.dumps(weights, indent=2)+'\n')
 PY

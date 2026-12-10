@@ -1,3 +1,4 @@
+from config_helpers import load_unit_config
 """Bound execution, not just Gaussian means; preserve PPO sample likelihoods."""
 from copy import deepcopy
 from pathlib import Path
@@ -13,11 +14,10 @@ from rl_risk_sac.envs.thesis_homotopy_env_reduced_observation import ThesisHomot
 from rl_risk_sac.tasks.reference_reaching import REFERENCE_PPO_OBSERVATION_DIM
 from rl_risk_sac.utils.config import load_config, validate_config
 
-CONFIG = Path(__file__).resolve().parents[1] / 'configs/experiments/paper_s1_shape_count_mix_resume10m.yaml'
 
 
 def config():
-    cfg = load_config(CONFIG)
+    cfg = load_unit_config()
     cfg['device'] = 'cpu'
     cfg['device_selection']['print_summary'] = False
     cfg['ppo'].update(epochs=1, minibatch_size=8, hidden_dims=[16, 16])
@@ -132,12 +132,12 @@ def test_update_uses_latent_samples_and_preserves_frozen_base():
         torch.testing.assert_close(agent.actor.state_dict()[key],value,rtol=0,atol=0)
 
 
-def test_deployment_handoff_and_checkpoint_roundtrip():
+def test_deterministic_candidates_and_checkpoint_roundtrip():
     cfg=config()
     agent=ThesisPPOAgent(REFERENCE_PPO_OBSERVATION_DIM,6,cfg)
     obs=observations(agent)
-    action,_,_,details=agent.act_for_deployment(obs,np.full(len(obs),.02))
-    np.testing.assert_array_equal(action,details['base_actions'])
+    action, details = agent.deterministic_candidates(obs)
+    np.testing.assert_array_equal(action, agent.act(obs, deterministic=True)[0])
     restored=ThesisPPOAgent(REFERENCE_PPO_OBSERVATION_DIM,6,cfg)
     restored.load_state_dict(agent.state_dict())
     np.testing.assert_array_equal(agent.act(obs,deterministic=True)[0],restored.act(obs,deterministic=True)[0])

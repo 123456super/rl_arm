@@ -1,4 +1,0 @@
-includes:
-- s2_target_linear_top_box.yaml
-thesis:
-  scene_sample_max_attempts: 1024

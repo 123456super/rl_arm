@@ -80,34 +80,20 @@ def _worker(
     env = _environment_class(config)(config)
     from rl_risk_sac.envs.thesis_static_obstacles import ObstacleSamplingError
     from rl_risk_sac.envs.thesis_scene_replay import (
-        StaticSceneReplay, export_static_scene, import_static_scene, export_reset_scene,
+        export_static_scene, import_static_scene, export_reset_scene,
     )
-    scene_replay = StaticSceneReplay(env)
     last_reset = None
     current_observation = None
-    risk_gate = None
     terminal_lqr = None
-    cache_validation_resets = bool(
-        config["thesis"].get("path_scene_base_validation", {}).get("enabled", False)
-    )
     env.rng = np.random.default_rng(seed)
     try:
         connection.send(("ready", env.observation_space.shape[0], env.action_space.shape[0]))
         while True:
             command, payload = connection.recv()
-            if command in {"reset", "try_reset", "replay_reset"}:
+            if command in {"reset", "try_reset"}:
                 if terminal_lqr is not None:
                     terminal_lqr.reset()
                 contract, reset_seed = payload
-                if command == "replay_reset":
-                    cached = scene_replay.restore(contract, reset_seed)
-                    if cached is not None:
-                        last_reset = cached
-                        current_observation = cached[0]
-                        connection.send(cached)
-                        continue
-                # Release MuJoCo snapshots before a reset can remove bodies.
-                scene_replay.clear()
                 last_reset = None
                 current_observation = None
                 try:
@@ -124,12 +110,9 @@ def _worker(
                 else:
                     last_reset = (observation, info)
                     current_observation = observation
-                    if command == "try_reset" and cache_validation_resets:
-                        scene_replay.capture(contract, reset_seed, (observation, info))
                     connection.send((True, observation, info, "")
                                     if command == "try_reset" else (observation, info))
             elif command in {'export_static_scene', 'export_reset_scene'}:
-                scene_replay.clear()
                 if last_reset is None:
                     raise RuntimeError('no static reset is available for transfer')
                 export = export_static_scene if command == 'export_static_scene' else export_reset_scene
@@ -137,7 +120,6 @@ def _worker(
             elif command in {'import_static_scene', 'import_reset_scene'}:
                 if terminal_lqr is not None:
                     terminal_lqr.reset()
-                scene_replay.clear()
                 last_reset = import_static_scene(env, payload)
                 current_observation = last_reset[0]
                 connection.send(last_reset)
@@ -173,22 +155,6 @@ def _worker(
                     terminal_lqr.close()
                 terminal_lqr = TerminalLQR(env, TerminalLQRSettings(**payload))
                 connection.send(None)
-            elif command == 'configure_static_risk':
-                from rl_risk_sac.risk.static_gate import StaticRiskGate, RiskSettings
-                if risk_gate is not None:
-                    risk_gate.close()
-                options = dict(payload)
-                settings = RiskSettings(horizon_s=options.pop('horizon_s'))
-                risk_gate = StaticRiskGate(env, settings=settings, **options)
-                connection.send(risk_gate.contract)
-            elif command == 'assess_static_risk':
-                if risk_gate is None or current_observation is None:
-                    raise RuntimeError('static risk requires a configured gate and a current observation')
-                started = time.perf_counter()
-                result = risk_gate.assess(current_observation, payload)
-                result['threshold'] = risk_gate.threshold
-                result['seconds'] = time.perf_counter() - started
-                connection.send(result)
             elif command == 'static_rl_gate_features':
                 from rl_risk_sac.risk.rl_gate import gate_features
                 if current_observation is None:
@@ -204,7 +170,6 @@ def _worker(
                 env.set_mesh_clearance_diagnostics(bool(payload))
                 connection.send(None)
             elif command == 'set_training_diagnostics':
-                scene_replay.clear()
                 env.set_training_diagnostics(payload)
                 connection.send(None)
             elif command == "set_rng":
@@ -223,9 +188,6 @@ def _worker(
     finally:
         if terminal_lqr is not None:
             terminal_lqr.close()
-        if risk_gate is not None:
-            risk_gate.close()
-        scene_replay.clear()
         env.close()
         connection.close()
 
@@ -338,25 +300,6 @@ class ParallelThesisEnvPool:
             self.connections[index].send(("try_reset", (contract, reset_seed)))
         return {index: self._receive(index) for index in requests}
 
-    def replay_reset_many(
-        self, requests: dict[int, dict[str, Any]],
-        *, seeds: dict[int, int],
-    ) -> dict[int, tuple[np.ndarray, dict[str, Any]]]:
-        """Restore validated static scenes; other cases use exact-seed reset."""
-        if self._pending_step_indices is not None:
-            raise RuntimeError("cannot replay a reset while an environment step is pending")
-        if set(seeds) != set(requests):
-            raise ValueError("reset seeds must match reset request workers")
-        for index, contract in requests.items():
-            self.connections[index].send(("replay_reset", (contract, int(seeds[index]))))
-        results = {index: self._receive(index) for index in requests}
-        for index, result in results.items():
-            if isinstance(result, _SamplingFailure):
-                raise SceneSamplingResetError(
-                    f"worker {index}: {result.message}; retry_contract="
-                    f"{result.info['sampling_retry_contract']}"
-                )
-        return results
 
     def step_many(
         self,
@@ -532,24 +475,7 @@ class ParallelThesisEnvPool:
             self.connections[index].send(("rng_state", None))
         return {index: self._receive(index) for index in selected}
 
-    def configure_static_risk(self, checkpoint, *, mode, horizon_s, risk_checkpoint=None):
-        if self._pending_step_indices is not None:
-            raise RuntimeError('cannot configure risk while an environment step is pending')
-        options = dict(checkpoint=str(checkpoint), mode=mode, horizon_s=horizon_s,
-                       risk_checkpoint=None if risk_checkpoint is None else str(risk_checkpoint))
-        for connection in self.connections:
-            connection.send(('configure_static_risk', options))
-        contracts = [self._receive(index) for index in range(len(self))]
-        if any(contract != contracts[0] for contract in contracts):
-            raise RuntimeError('risk workers disagree on policy/execution contract')
-        return contracts[0]
 
-    def assess_static_risk_many(self, actions):
-        if self._pending_step_indices is not None:
-            raise RuntimeError('cannot assess risk while an environment step is pending')
-        for index, action in actions.items():
-            self.connections[index].send(('assess_static_risk', np.asarray(action, dtype=np.float32)))
-        return {index: self._receive(index) for index in actions}
 
     def set_rng_states(self, states: dict[int, dict[str, Any]]) -> None:
         for index, state in states.items():
